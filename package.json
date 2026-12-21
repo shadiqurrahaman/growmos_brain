@@ -1,0 +1,17 @@
+{
+  "name": "growmos",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @growmos/desktop",
+    "build": "npm run build -w @growmos/desktop",
+    "start": "npm start -w @growmos/desktop",
+    "typecheck": "npm run typecheck -w @growmos/desktop",
+    "test": "npm run test -w @growmos/desktop",
+    "test:e2e": "npm run build && npm run e2e -w @growmos/desktop"
+  }
+}

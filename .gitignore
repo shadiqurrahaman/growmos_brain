@@ -1,0 +1,15 @@
+node_modules/
+out/
+dist/
+release/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+apps/desktop/e2e/screenshots/
+
+# Development process and AI agent team: local only, never on GitHub
+CLAUDE.md
+CLAUDE.local.md
+.claude/

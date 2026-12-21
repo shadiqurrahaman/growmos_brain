@@ -1,0 +1,197 @@
+import { makeStyles, mergeClasses, SearchBox, Toaster, Tooltip, tokens, useId } from "@fluentui/react-components";
+import {
+  Bot24Regular,
+  CheckmarkCircle24Regular,
+  DataBarVertical24Regular,
+  Database24Regular,
+  Folder24Regular,
+  Home24Regular,
+  Settings24Regular,
+  TaskListLtr24Regular,
+} from "@fluentui/react-icons";
+import type { EmbeddingStatus } from "@growmos/shared";
+import { useEffect, useState, type ReactElement } from "react";
+import { ComingSoon } from "./pages/ComingSoon";
+import { FilesPage } from "./pages/FilesPage";
+import { HomePage } from "./pages/HomePage";
+import { KnowledgePage } from "./pages/KnowledgePage";
+import { SettingsPage } from "./pages/SettingsPage";
+
+export type PageId = "home" | "agents" | "tasks" | "approvals" | "knowledge" | "files" | "usage" | "settings";
+
+const NAV: { id: PageId; label: string; icon: ReactElement }[] = [
+  { id: "home", label: "Home", icon: <Home24Regular /> },
+  { id: "agents", label: "Agents", icon: <Bot24Regular /> },
+  { id: "tasks", label: "Tasks", icon: <TaskListLtr24Regular /> },
+  { id: "approvals", label: "Approvals", icon: <CheckmarkCircle24Regular /> },
+  { id: "knowledge", label: "Knowledge", icon: <Database24Regular /> },
+  { id: "files", label: "Files", icon: <Folder24Regular /> },
+  { id: "usage", label: "Usage", icon: <DataBarVertical24Regular /> },
+  { id: "settings", label: "Settings", icon: <Settings24Regular /> },
+];
+
+const useStyles = makeStyles({
+  root: { height: "100%", display: "flex", flexDirection: "column", color: tokens.colorNeutralForeground1 },
+  header: {
+    height: "48px",
+    flex: "none",
+    background: "#1b1a19",
+    color: "#ffffff",
+    display: "flex",
+    alignItems: "center",
+    gap: "16px",
+    // Room on the right for the Windows minimise / maximise / close buttons.
+    padding: "0 150px 0 16px",
+    // Lets the user drag the window by the top bar.
+    WebkitAppRegion: "drag",
+  } as never,
+  noDrag: { WebkitAppRegion: "no-drag" } as never,
+  brand: { display: "flex", alignItems: "center", gap: "10px", fontWeight: 600, fontSize: "15px" },
+  logo: {
+    width: "28px",
+    height: "28px",
+    borderRadius: "6px",
+    background: "#0f6cbd",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    fontWeight: 700,
+  },
+  search: { flex: "1", display: "flex", justifyContent: "center" },
+  searchBox: { width: "100%", maxWidth: "520px" },
+  status: { display: "flex", alignItems: "center", gap: "6px", fontSize: "13px", whiteSpace: "nowrap" },
+  dot: { width: "8px", height: "8px", borderRadius: "50%" },
+  body: { flex: "1", display: "flex", minHeight: 0 },
+  nav: {
+    width: "220px",
+    flex: "none",
+    background: "#ffffff",
+    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
+    padding: "12px 8px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "2px",
+    overflowY: "auto",
+  },
+  navItem: {
+    display: "flex",
+    alignItems: "center",
+    gap: "12px",
+    height: "40px",
+    padding: "0 12px",
+    border: "none",
+    borderRadius: tokens.borderRadiusMedium,
+    background: "transparent",
+    color: tokens.colorNeutralForeground1,
+    font: "inherit",
+    fontSize: "14px",
+    cursor: "pointer",
+    textAlign: "left",
+    ":hover": { background: tokens.colorNeutralBackground1Hover },
+  },
+  navActive: {
+    background: "#ebf3fc",
+    color: "#0f548c",
+    fontWeight: 600,
+    ":hover": { background: "#ebf3fc" },
+  },
+  main: { flex: "1", minWidth: 0, overflowY: "auto", padding: "20px 28px 32px" },
+});
+
+export function App() {
+  const s = useStyles();
+  const [page, setPage] = useState<PageId>("home");
+  // Which knowledge table to open next, e.g. "profile" from the Get started list.
+  const [focusTable, setFocusTable] = useState<string | null>(null);
+  const go = (p: PageId, table?: string) => {
+    setFocusTable(table ?? null);
+    setPage(p);
+  };
+  const [query, setQuery] = useState("");
+  const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
+  const toasterId = useId("toaster");
+
+  useEffect(() => {
+    void window.growmos.embeddings.status().then(setEmbedding);
+    return window.growmos.embeddings.onStatus(setEmbedding);
+  }, []);
+
+  const searchStatus = describeSearch(embedding);
+
+  return (
+    <div className={s.root}>
+      <header className={s.header}>
+        <div className={s.brand}>
+          <div className={s.logo}>G</div>
+          GrowMos
+        </div>
+        <div className={s.search}>
+          <SearchBox
+            className={mergeClasses(s.searchBox, s.noDrag)}
+            appearance="filled-darker"
+            placeholder="Search knowledge"
+            aria-label="Search knowledge"
+            value={query}
+            onChange={(_, d) => {
+              setQuery(d.value);
+              if (d.value) setPage("knowledge");
+            }}
+          />
+        </div>
+        <Tooltip content={searchStatus.tip} relationship="description">
+          <span className={mergeClasses(s.status, s.noDrag)} tabIndex={0}>
+            <span className={s.dot} style={{ background: searchStatus.color }} />
+            {searchStatus.label}
+          </span>
+        </Tooltip>
+      </header>
+
+      <div className={s.body}>
+        <nav className={s.nav} aria-label="Main">
+          {NAV.map((item) => (
+            <button
+              key={item.id}
+              className={mergeClasses(s.navItem, page === item.id && s.navActive)}
+              aria-current={page === item.id ? "page" : undefined}
+              onClick={() => setPage(item.id)}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <main className={s.main}>
+          {page === "home" && <HomePage go={go} />}
+          {page === "knowledge" && (
+            <KnowledgePage
+              toasterId={toasterId}
+              query={query}
+              setQuery={setQuery}
+              embedding={embedding}
+              focusTable={focusTable}
+            />
+          )}
+          {page === "files" && <FilesPage />}
+          {page === "settings" && <SettingsPage embedding={embedding} />}
+          {(page === "agents" || page === "tasks" || page === "approvals" || page === "usage") && (
+            <ComingSoon title={NAV.find((n) => n.id === page)!.label} icon={NAV.find((n) => n.id === page)!.icon} />
+          )}
+        </main>
+      </div>
+      <Toaster toasterId={toasterId} position="bottom-end" />
+    </div>
+  );
+}
+
+function describeSearch(st: EmbeddingStatus | null): { label: string; color: string; tip: string } {
+  if (!st || st.state === "idle" || st.state === "loading") {
+    return { label: "Starting", color: "#8a8a8a", tip: "Smart search is starting" };
+  }
+  if (st.state === "downloading") {
+    return { label: `Setting up ${st.progress}%`, color: "#f7b955", tip: st.message };
+  }
+  if (st.state === "error") return { label: "Word search only", color: "#e37d80", tip: st.message };
+  if (st.pending > 0) return { label: `Indexing ${st.pending}`, color: "#f7b955", tip: "Preparing new knowledge for search" };
+  return { label: "Search ready", color: "#54b054", tip: "Smart search is ready" };
+}
