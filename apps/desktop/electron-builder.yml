@@ -1,0 +1,42 @@
+appId: com.growmos.desktop
+productName: GrowMos
+directories:
+  output: release
+files:
+  - out/**
+  - resources/**
+  - package.json
+  - "!**/*.map"
+  # Windows x64 only: drop other platforms, GPU extras and web builds of onnxruntime.
+  - "!**/node_modules/onnxruntime-node/bin/napi-v*/darwin{,/**}"
+  - "!**/node_modules/onnxruntime-node/bin/napi-v*/linux{,/**}"
+  - "!**/node_modules/onnxruntime-node/bin/napi-v*/win32/arm64{,/**}"
+  - "!**/node_modules/onnxruntime-web{,/**}"
+  - "!**/node_modules/**/{test,tests,__tests__,docs,example,examples}/**"
+  - "!**/node_modules/**/*.{md,markdown,ts,map}"
+  - "!**/node_modules/**/{README,CHANGELOG,LICENSE}*"
+# Native onnxruntime binaries cannot be loaded from inside the asar archive.
+asarUnpack:
+  - "**/node_modules/onnxruntime-node/**"
+  - "**/node_modules/onnxruntime-common/**"
+  - "**/node_modules/sharp/**"
+  - "**/node_modules/@img/**"
+icon: resources/icon.png
+artifactName: GrowMos-Setup-${version}.${ext}
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: GrowMos
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+publish:
+  provider: github
+  owner: shadiqurrahaman
+  repo: growmos_brain
+  releaseType: prerelease

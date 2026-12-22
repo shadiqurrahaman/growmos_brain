@@ -1,4 +1,4 @@
-import { makeStyles, mergeClasses, SearchBox, Toaster, Tooltip, tokens, useId } from "@fluentui/react-components";
+import { Button, makeStyles, mergeClasses, SearchBox, Toaster, Tooltip, tokens, useId } from "@fluentui/react-components";
 import {
   Bot24Regular,
   CheckmarkCircle24Regular,
@@ -9,7 +9,7 @@ import {
   Settings24Regular,
   TaskListLtr24Regular,
 } from "@fluentui/react-icons";
-import type { EmbeddingStatus } from "@growmos/shared";
+import type { EmbeddingStatus, UpdateStatus } from "@growmos/shared";
 import { useEffect, useState, type ReactElement } from "react";
 import { ComingSoon } from "./pages/ComingSoon";
 import { FilesPage } from "./pages/FilesPage";
@@ -109,11 +109,17 @@ export function App() {
   };
   const [query, setQuery] = useState("");
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
+  const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const toasterId = useId("toaster");
 
   useEffect(() => {
     void window.growmos.embeddings.status().then(setEmbedding);
     return window.growmos.embeddings.onStatus(setEmbedding);
+  }, []);
+
+  useEffect(() => {
+    void window.growmos.updates.status().then(setUpdate).catch(() => {});
+    return window.growmos.updates.onStatus(setUpdate);
   }, []);
 
   const searchStatus = describeSearch(embedding);
@@ -138,6 +144,16 @@ export function App() {
             }}
           />
         </div>
+        {update?.state === "ready" && (
+          <Button
+            className={s.noDrag}
+            appearance="primary"
+            size="small"
+            onClick={() => void window.growmos.updates.restart()}
+          >
+            Restart to update
+          </Button>
+        )}
         <Tooltip content={searchStatus.tip} relationship="description">
           <span className={mergeClasses(s.status, s.noDrag)} tabIndex={0}>
             <span className={s.dot} style={{ background: searchStatus.color }} />

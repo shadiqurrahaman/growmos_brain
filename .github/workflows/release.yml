@@ -1,0 +1,49 @@
+name: Release
+
+# Every push to these branches builds the Windows installer and publishes it
+# as a GitHub pre-release. Installed apps pick it up through electron-updater.
+on:
+  push:
+    branches:
+      - main
+      - feature/installer-auto-update
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Set version 0.1.${{ github.run_number }}
+        shell: bash
+        run: npm pkg set version="0.1.${{ github.run_number }}" -w @growmos/desktop
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Package and publish
+        working-directory: apps/desktop
+        run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

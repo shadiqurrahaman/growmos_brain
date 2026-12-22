@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { EmbeddingStatus, GrowmosApi } from "@growmos/shared";
+import type { EmbeddingStatus, GrowmosApi, UpdateStatus } from "@growmos/shared";
 
 /** The only door from the screens to the engine. The screens get no Node.js access. */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -32,6 +32,15 @@ const api: GrowmosApi = {
       ipcRenderer.on("embeddings:status", handler);
       return () => ipcRenderer.removeListener("embeddings:status", handler);
     },
+  },
+  updates: {
+    status: () => call("updates:status"),
+    onStatus: (listener) => {
+      const handler = (_e: unknown, status: UpdateStatus) => listener(status);
+      ipcRenderer.on("updates:status", handler);
+      return () => ipcRenderer.removeListener("updates:status", handler);
+    },
+    restart: () => call("updates:restart"),
   },
 };
 

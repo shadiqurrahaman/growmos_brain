@@ -55,6 +55,14 @@ export type EmbeddingStatus = {
   pending: number;
 };
 
+export type UpdateStatus = {
+  state: "idle" | "checking" | "downloading" | "ready" | "error";
+  /** 0-100 while an update downloads. */
+  progress: number;
+  /** The new version once it is ready (or downloading). */
+  version: string | null;
+};
+
 export type AppInfo = {
   version: string;
   dataFolder: string;
@@ -89,6 +97,12 @@ export type GrowmosApi = {
   embeddings: {
     status(): Promise<EmbeddingStatus>;
     onStatus(listener: (status: EmbeddingStatus) => void): () => void;
+  };
+  updates: {
+    status(): Promise<UpdateStatus>;
+    onStatus(listener: (status: UpdateStatus) => void): () => void;
+    /** Closes GrowMos, installs the downloaded update and reopens it. */
+    restart(): Promise<void>;
   };
 };
 

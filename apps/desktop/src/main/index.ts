@@ -5,6 +5,7 @@ import { openDb } from "./engine/db";
 import { EmbeddingService } from "./engine/embeddings";
 import { registerIpc } from "./engine/ipc";
 import { KnowledgeStore } from "./engine/knowledge";
+import { Updater } from "./updater";
 
 /**
  * The GrowMos app: one window with the screens, a tray icon, and the engine
@@ -45,10 +46,13 @@ function start() {
   store.setEmbedder(embeddings);
   store.onEntriesChanged = () => embeddings.kick();
 
+  const updater = new Updater(() => (quitting = true));
+
   registerIpc({
     store,
     embeddings,
     info: { version: app.getVersion(), dataFolder, filesFolder },
+    updater,
     getWindow: () => win,
   });
 

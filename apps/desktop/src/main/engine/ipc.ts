@@ -1,5 +1,6 @@
 import { ipcMain, shell, type BrowserWindow } from "electron";
 import type { AppInfo } from "@growmos/shared";
+import type { Updater } from "../updater";
 import type { EmbeddingService } from "./embeddings";
 import { UserError, type KnowledgeStore } from "./knowledge";
 
@@ -11,6 +12,7 @@ export function registerIpc(opts: {
   store: KnowledgeStore;
   embeddings: EmbeddingService;
   info: AppInfo;
+  updater: Updater;
   getWindow: () => BrowserWindow | null;
 }) {
   const { store, embeddings, info } = opts;
@@ -43,4 +45,8 @@ export function registerIpc(opts: {
 
   handle("embeddings:status", () => embeddings.getStatus());
   embeddings.onStatus((status) => opts.getWindow()?.webContents.send("embeddings:status", status));
+
+  handle("updates:status", () => opts.updater.getStatus());
+  handle("updates:restart", () => opts.updater.restart());
+  opts.updater.onStatus((status) => opts.getWindow()?.webContents.send("updates:status", status));
 }
