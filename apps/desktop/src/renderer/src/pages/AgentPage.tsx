@@ -17,6 +17,7 @@ import type { Agent } from "@growmos/shared";
 import { useCallback, useEffect, useState } from "react";
 import type { PageId } from "../App";
 import { AgentAvatar, shortModel } from "../components/AgentAvatar";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { ChatTab } from "../components/ChatTab";
 import { HistoryTab } from "../components/HistoryTab";
 import { errorText, useNotify } from "../components/notify";
@@ -48,14 +49,21 @@ export function AgentPage({
   const notify = useNotify(toasterId);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [tab, setTab] = useState<TabId>("chat");
+  const [missing, setMissing] = useState(false);
   const [templateName, setTemplateName] = useState<string | null>(null);
 
   useEffect(() => {
-    void window.growmos.agents.get(agentId).then(setAgent);
+    window.growmos.agents
+      .get(agentId)
+      .then((a) => (a ? setAgent(a) : setMissing(true)))
+      .catch((err: unknown) => notify(errorText(err), "error"));
   }, [agentId]);
   useEffect(() => {
     if (!agent?.template) return setTemplateName(null);
-    void window.growmos.agents.templates().then((l) => setTemplateName(l.find((t) => t.id === agent.template)?.name ?? null));
+    window.growmos.agents
+      .templates()
+      .then((l) => setTemplateName(l.find((t) => t.id === agent.template)?.name ?? null))
+      .catch((err: unknown) => notify(errorText(err), "error"));
   }, [agent?.template]);
 
   const changed = useCallback((a: Agent) => setAgent(a), []);
@@ -71,6 +79,16 @@ export function AgentPage({
     }
   }
 
+  if (missing) {
+    return (
+      <div className={s.page}>
+        <Text weight="semibold">Agent not found</Text>
+        <Button className={s.back} icon={<ChevronLeft20Regular />} onClick={back}>
+          Agents
+        </Button>
+      </div>
+    );
+  }
   if (!agent) return null;
 
   return (
@@ -117,11 +135,13 @@ export function AgentPage({
         <Tab value="history">History</Tab>
       </TabList>
 
+      <ErrorBoundary key={tab}>
       {tab === "chat" && (
         <ChatTab agent={agent} toasterId={toasterId} openTable={(t) => go("knowledge", t)} onAgentChanged={changed} />
       )}
       {tab === "card" && <RoleCardTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
       {tab === "history" && <HistoryTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
+      </ErrorBoundary>
     </div>
   );
 }

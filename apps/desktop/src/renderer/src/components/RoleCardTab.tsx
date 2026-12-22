@@ -40,7 +40,12 @@ export function RoleCardTab({
   const [card, setCard] = useState<RoleCard>(agent.card);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => void window.growmos.kb.listTables().then(setTables), []);
+  useEffect(() => {
+    window.growmos.kb
+      .listTables()
+      .then(setTables)
+      .catch((err: unknown) => notify(errorText(err), "error"));
+  }, [notify]);
   // A new version (approved fix, restore) replaces what is on screen.
   useEffect(() => {
     setName(agent.name);

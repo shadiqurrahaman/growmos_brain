@@ -22,7 +22,7 @@ export function buildSystemPrompt(name: string, card: RoleCard, knowledge: Promp
     : "(No knowledge entries matched this message.)";
 
   return [
-    `You are ${name}, an AI agent that works for one business owner. Reply in the language the owner writes in.`,
+    `You are ${name}, an AI agent that works for one business owner.`,
     `## Your job\n${card.job}`,
     `## You must never\n${never}`,
     card.instructions ? `## Your instructions\n${card.instructions}` : "",
@@ -36,7 +36,7 @@ export function buildSystemPrompt(name: string, card: RoleCard, knowledge: Promp
       `<knowledge>\n${known}\n</knowledge>`,
     // Last on purpose: models weigh the end of the prompt most. Knowledge words (e.g. "ton") must not switch the language.
     "## Language\n" +
-      "Always answer in the same language as the owner's latest message. " +
+      "Always answer in the same language as the owner's latest message, unless your job or instructions above say which language to write in. " +
       "Do not switch language because of words in the knowledge, the tone of voice or earlier answers. " +
       "Only write in another language when the owner asks for it.",
   ]

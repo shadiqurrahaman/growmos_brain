@@ -3,6 +3,7 @@ import { CheckmarkCircle20Filled, ChevronRight20Regular, Circle20Regular } from 
 import type { AiStatus, KbTable } from "@growmos/shared";
 import { useEffect, useState } from "react";
 import type { PageId } from "../App";
+import { errorText, useNotify } from "../components/notify";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: "16px", maxWidth: "1200px" },
@@ -42,15 +43,26 @@ const useStyles = makeStyles({
   grow: { flex: "1" },
 });
 
-export function HomePage({ go, newAgent }: { go: (p: PageId, table?: string) => void; newAgent: () => void }) {
+export function HomePage({
+  go,
+  newAgent,
+  toasterId,
+}: {
+  go: (p: PageId, table?: string) => void;
+  newAgent: () => void;
+  toasterId: string;
+}) {
+  const notify = useNotify(toasterId);
   const s = useStyles();
   const [tables, setTables] = useState<KbTable[]>([]);
   const [ai, setAi] = useState<AiStatus | null>(null);
-  const [agents, setAgents] = useState<number | null>(null);
-  const [waiting, setWaiting] = useState<number | null>(null);
+  const [agents, setAgents] = useState(0);
+  const [waiting, setWaiting] = useState(0);
+  const [loaded, setLoaded] = useState(false);
 
+  // One failing call must not blank Home: show whatever loaded.
   useEffect(() => {
-    void Promise.all([
+    void Promise.allSettled([
       window.growmos.kb.listTables(),
       window.growmos.ai.status(),
       window.growmos.agents.list().then(async (list) => {
@@ -60,12 +72,17 @@ export function HomePage({ go, newAgent }: { go: (p: PageId, table?: string) => 
         return { count: list.length, waiting: per.reduce((n, p) => n + p.length, 0) };
       }),
     ]).then(([t, a, ag]) => {
-      setTables(t);
-      setAi(a);
-      setAgents(ag.count);
-      setWaiting(ag.waiting);
+      if (t.status === "fulfilled") setTables(t.value);
+      if (a.status === "fulfilled") setAi(a.value);
+      if (ag.status === "fulfilled") {
+        setAgents(ag.value.count);
+        setWaiting(ag.value.waiting);
+      }
+      const failed = [t, a, ag].find((r) => r.status === "rejected");
+      if (failed) notify(errorText((failed as PromiseRejectedResult).reason), "error");
+      setLoaded(true);
     });
-  }, []);
+  }, [notify]);
 
   const entries = tables.reduce((n, t) => n + t.entryCount, 0);
   const filled = (name: string) => (tables.find((t) => t.name === name)?.entryCount ?? 0) > 0;
@@ -74,10 +91,10 @@ export function HomePage({ go, newAgent }: { go: (p: PageId, table?: string) => 
     { label: "Add your tone of voice", done: filled("tones"), page: "knowledge" as PageId, table: "tones" },
     { label: "Add your offers", done: filled("offers"), page: "knowledge" as PageId, table: "offers" },
     { label: "Add AI key", done: ai?.hasKey ?? false, page: "settings" as PageId, table: undefined },
-    { label: "Create your first agent", done: (agents ?? 0) > 0, page: "agents" as PageId, table: undefined, create: true },
+    { label: "Create your first agent", done: agents > 0, page: "agents" as PageId, table: undefined, create: true },
   ];
 
-  if (agents === null || waiting === null || !ai) return null;
+  if (!loaded) return null;
 
   return (
     <div className={s.page}>

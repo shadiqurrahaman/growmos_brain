@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeImage, net, safeStorage, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, Menu, nativeImage, net, safeStorage, shell, Tray } from "electron";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AgentStore } from "./engine/agents";
@@ -10,6 +10,7 @@ import { registerIpc } from "./engine/ipc";
 import { KnowledgeStore } from "./engine/knowledge";
 import { SecretStore } from "./engine/secrets";
 import { SuggestionService } from "./engine/suggestions";
+import electronUpdater from "electron-updater";
 import { Updater } from "./updater";
 
 /**
@@ -33,10 +34,15 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", () => showWindow());
-  app.whenReady().then(start);
+  app.whenReady().then(start).catch((err) => {
+    console.error("[start] failed", err instanceof Error ? err.message : err);
+    dialog.showErrorBox("GrowMos couldn't start", "GrowMos couldn't start. Close it and open it again; if it keeps happening, restart your PC.");
+    quitting = true;
+    app.quit();
+  });
 }
 
-function start() {
+async function start() {
   app.setAppUserModelId("com.growmos.app");
 
   // GROWMOS_DATA_DIR / GROWMOS_FILES_DIR / GROWMOS_MODEL_DIR let automated tests use throwaway folders.
@@ -54,7 +60,12 @@ function start() {
   store.onEntriesChanged = () => embeddings.kick();
 
   // The AI key is encrypted with Windows (safeStorage) and kept in the data folder. GROWMOS_FAKE_AI=1 uses a test AI.
-  const secrets = new SecretStore(join(dataFolder, "secrets"), safeStorage);
+  const secrets = new SecretStore(join(dataFolder, "secrets"), {
+    isEncryptionAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+    encryptString: (plain) => safeStorage.encryptStringAsync(plain),
+    decryptString: (encrypted) => safeStorage.decryptStringAsync(encrypted),
+  });
+  await secrets.load();
   const ai = new AiService(db, secrets, {
     fake: process.env.GROWMOS_FAKE_AI === "1",
     // Chromium's network stack, so the Windows/company proxy settings are honoured.
@@ -66,7 +77,10 @@ function start() {
   const chats = chatService;
   const suggestions = new SuggestionService(db, agents, chats, ai);
 
-  const updater = new Updater(() => (quitting = true));
+  const updater = new Updater(() => (quitting = true), {
+    isPackaged: app.isPackaged,
+    autoUpdater: electronUpdater.autoUpdater as never,
+  });
 
   registerIpc({
     store,
@@ -79,6 +93,8 @@ function start() {
     updater,
     getWindow: () => win,
   });
+
+  updater.start(); // checks for updates when installed (does nothing in dev)
 
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, args: ["--hidden"] });
 

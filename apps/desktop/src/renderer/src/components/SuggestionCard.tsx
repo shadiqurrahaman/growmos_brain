@@ -92,14 +92,17 @@ export function SuggestionCard({
 
   useEffect(() => {
     let live = true;
-    void window.growmos.agents.versions(suggestion.agentId).then((list) => {
-      const v = list.find((x) => x.version === suggestion.baseVersion);
-      if (live && v) setBase(v.card);
-    });
+    window.growmos.agents
+      .versions(suggestion.agentId)
+      .then((list) => {
+        const v = list.find((x) => x.version === suggestion.baseVersion);
+        if (live && v) setBase(v.card);
+      })
+      .catch((err: unknown) => notify(errorText(err), "error"));
     return () => {
       live = false;
     };
-  }, [suggestion.agentId, suggestion.baseVersion]);
+  }, [suggestion.agentId, suggestion.baseVersion, notify]);
 
   const changes = diff(base, suggestion.proposedCard);
 

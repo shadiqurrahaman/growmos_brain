@@ -72,11 +72,15 @@ export function AiSettings({ toasterId }: { toasterId: string }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
 
   const load = useCallback(async () => {
-    setStatus(await window.growmos.ai.status());
-    reload();
-    // The engine may have just chosen the auto default; read the status again.
-    setStatus(await window.growmos.ai.status());
-  }, [reload]);
+    try {
+      setStatus(await window.growmos.ai.status());
+      reload();
+      // The engine may have just chosen the auto default; read the status again.
+      setStatus(await window.growmos.ai.status());
+    } catch (err) {
+      notify(errorText(err), "error");
+    }
+  }, [reload, notify]);
   useEffect(() => void load(), [load]);
 
   function choose(id: string) {
@@ -91,25 +95,6 @@ export function AiSettings({ toasterId }: { toasterId: string }) {
   const inPicks = def ? choices.some((c) => c.picks.some((p) => p.id === def)) : false;
   const defProvider = def ? status.providers.find((p) => p.id === providerOf(def)) : undefined;
   const keyMissing = Boolean(def && !status.fake && defProvider && !defProvider.hasKey);
-
-  function Tile({ label, name, price, id, warn }: { label: string; name: string; price: string | null; id: string; warn?: boolean }) {
-    const on = def === id;
-    return (
-      <button className={mergeClasses(s.tile, on && s.tileOn)} aria-pressed={on} onClick={() => choose(id)}>
-        <span className={s.tileTop}>
-          {label}
-          {on && <CheckmarkCircle20Filled color="#0f6cbd" />}
-        </span>
-        <span className={s.tileName}>{name}</span>
-        {price && <span className={s.tilePrice}>{price}</span>}
-        {warn && (
-          <Badge appearance="tint" color="warning" icon={<Warning16Regular />}>
-            Key missing
-          </Badge>
-        )}
-      </button>
-    );
-  }
 
   return (
     <section className={s.card} aria-label="AI">
@@ -149,7 +134,7 @@ export function AiSettings({ toasterId }: { toasterId: string }) {
           {def && !inPicks && (
             <div className={s.group}>
               <div className={s.tiles} role="group" aria-label="Current model">
-                <Tile label="Current" name={def} price={null} id={def} warn={keyMissing} />
+                <ModelTile label="Current" name={def} price={null} id={def} warn={keyMissing} on={def === def} onChoose={choose} />
               </div>
             </div>
           )}
@@ -158,7 +143,7 @@ export function AiSettings({ toasterId }: { toasterId: string }) {
               <span className={s.groupName}>{c.providerName}</span>
               <div className={s.tiles} role="group" aria-label={c.providerName}>
                 {c.picks.map((m) => (
-                  <Tile key={m.id} label={TAG_LABEL[m.tag]} name={m.name} price={priceLine(m.promptPrice, m.completionPrice)} id={m.id} />
+                  <ModelTile key={m.id} label={TAG_LABEL[m.tag]} name={m.name} price={priceLine(m.promptPrice, m.completionPrice)} id={m.id} on={def === m.id} onChoose={choose} />
                 ))}
               </div>
             </div>
@@ -166,6 +151,41 @@ export function AiSettings({ toasterId }: { toasterId: string }) {
         </>
       )}
     </section>
+  );
+}
+
+function ModelTile({
+  label,
+  name,
+  price,
+  id,
+  on,
+  warn,
+  onChoose,
+}: {
+  label: string;
+  name: string;
+  price: string | null;
+  id: string;
+  on: boolean;
+  warn?: boolean;
+  onChoose: (id: string) => void;
+}) {
+  const s = useStyles();
+  return (
+    <button className={mergeClasses(s.tile, on && s.tileOn)} aria-pressed={on} onClick={() => onChoose(id)}>
+      <span className={s.tileTop}>
+        {label}
+        {on && <CheckmarkCircle20Filled color="#0f6cbd" />}
+      </span>
+      <span className={s.tileName}>{name}</span>
+      {price && <span className={s.tilePrice}>{price}</span>}
+      {warn && (
+        <Badge appearance="tint" color="warning" icon={<Warning16Regular />}>
+          Key missing
+        </Badge>
+      )}
+    </button>
   );
 }
 
@@ -196,7 +216,7 @@ function ProviderRow({
       return false;
     } finally {
       setBusy(null);
-      await onChanged();
+      await onChanged().catch(() => {});
     }
   }
 

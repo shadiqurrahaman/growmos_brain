@@ -44,6 +44,7 @@ export function HistoryTab({
 }) {
   const s = useStyles();
   const notify = useNotify(toasterId);
+  const [busy, setBusy] = useState(false);
   const [versions, setVersions] = useState<AgentVersion[]>([]);
   const load = useCallback(
     async () => setVersions((await window.growmos.agents.versions(agent.id)).sort((a, b) => b.version - a.version)),
@@ -52,12 +53,16 @@ export function HistoryTab({
   useEffect(() => void load(), [load, agent.version]);
 
   async function restore(v: number) {
+    if (busy) return;
+    setBusy(true);
     try {
       const updated = await window.growmos.agents.rollback(agent.id, v);
       notify(`Version ${v} restored`);
       onAgentChanged(updated);
     } catch (err) {
       notify(errorText(err), "error");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -90,7 +95,7 @@ export function HistoryTab({
                     Current
                   </Badge>
                 ) : (
-                  <Button size="small" icon={<ArrowUndo20Regular />} onClick={() => void restore(v.version)}>
+                  <Button size="small" icon={<ArrowUndo20Regular />} disabled={busy} onClick={() => void restore(v.version)}>
                     Restore
                   </Button>
                 )}

@@ -148,11 +148,20 @@ export function ChatTab({
   const early = useRef<Pending>({ text: new Map(), final: new Map() });
   const bottom = useRef<HTMLDivElement>(null);
 
-  const loadChats = useCallback(async () => setChats(await window.growmos.chats.list(agent.id)), [agent.id]);
-  const loadSuggestions = useCallback(
-    async () => setSuggestions(await window.growmos.suggestions.list({ agentId: agent.id, status: "pending" })),
-    [agent.id],
-  );
+  const loadChats = useCallback(async () => {
+    try {
+      setChats(await window.growmos.chats.list(agent.id));
+    } catch (err) {
+      notify(errorText(err), "error");
+    }
+  }, [agent.id, notify]);
+  const loadSuggestions = useCallback(async () => {
+    try {
+      setSuggestions(await window.growmos.suggestions.list({ agentId: agent.id, status: "pending" }));
+    } catch (err) {
+      notify(errorText(err), "error");
+    }
+  }, [agent.id, notify]);
 
   useEffect(() => {
     void loadChats();
@@ -163,11 +172,29 @@ export function ChatTab({
     let live = true;
     early.current = { text: new Map(), final: new Map() };
     commit(() => []);
-    void window.growmos.chats.messages(chatId).then((m) => live && commit(() => m));
+    window.growmos.chats
+      .messages(chatId)
+      .then((m) => {
+        if (!live) return;
+        // Events that raced the load: finals replace, buffered text is added unless the snapshot already has it.
+        const { text: t, final } = early.current;
+        const merged = m.map((msg) => {
+          const done = final.get(msg.id);
+          if (done) return done;
+          const extra = t.get(msg.id);
+          return extra && !msg.content.endsWith(extra) ? { ...msg, content: msg.content + extra } : msg;
+        });
+        for (const msg of m) {
+          t.delete(msg.id);
+          final.delete(msg.id);
+        }
+        commit(() => merged);
+      })
+      .catch((err: unknown) => notify(errorText(err), "error"));
     return () => {
       live = false;
     };
-  }, [chatId, commit]);
+  }, [chatId, commit, notify]);
 
   useEffect(() => {
     return window.growmos.chats.onEvent((e: ChatEvent) => {
@@ -247,7 +274,7 @@ export function ChatTab({
         </div>
 
         <div className={s.main}>
-          <div className={s.messages} aria-live="polite">
+          <div className={s.messages} role="log" aria-live="polite" aria-busy={streaming}>
             {messages.length === 0 && <div className={s.empty}>No messages yet</div>}
             {messages.map((m) =>
               m.role === "user" ? (
@@ -312,7 +339,11 @@ export function ChatTab({
                   toasterId={toasterId}
                   onResolved={(updated) => {
                     if (updated) onAgentChanged(updated);
-                    else void window.growmos.agents.get(agent.id).then((a) => a && onAgentChanged(a));
+                    else
+                      void window.growmos.agents
+                        .get(agent.id)
+                        .then((a) => a && onAgentChanged(a))
+                        .catch((err: unknown) => notify(errorText(err), "error"));
                     void loadSuggestions();
                   }}
                 />

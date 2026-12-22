@@ -81,7 +81,8 @@ export class AgentStore {
     if (input.template) {
       const template = getTemplate(input.template);
       if (!template) throw new UserError("That template doesn't exist.");
-      start = template.card;
+      // The template's own table list is empty: leave knowledgeTables undefined so the shared tables apply.
+      start = { ...template.card, knowledgeTables: undefined };
     }
     const merged = { ...start, ...input.card };
 
@@ -93,7 +94,7 @@ export class AgentStore {
       // The agent's own knowledge table, plus the shared tables, are readable by default.
       const own = this.store.createTable({ name: slug, kind: "agent", description: `Knowledge for ${name}` });
       const shared = this.store.listTables().filter((t) => t.kind === "shared").map((t) => t.name);
-      const knowledgeTables = Array.from(new Set([own.name, ...(merged.knowledgeTables?.length ? merged.knowledgeTables : shared)]));
+      const knowledgeTables = Array.from(new Set([own.name, ...(merged.knowledgeTables !== undefined ? merged.knowledgeTables : shared)]));
       const card = this.checkTables(cleanRoleCard({ ...merged, knowledgeTables }), own.name, undefined);
 
       this.db

@@ -114,6 +114,11 @@ try {
   await step("role card and history", async () => {
     await page.getByRole("tab", { name: "Role card" }).click();
     await page.getByLabel("Job").waitFor();
+    const profile = page.getByRole("checkbox", { name: "profile" });
+    const before = await profile.isChecked();
+    await page.getByText("profile", { exact: true }).click();
+    if ((await profile.isChecked()) === before) throw new Error("clicking a table name did not toggle it");
+    await page.getByText("profile", { exact: true }).click();
     await page.getByRole("combobox", { name: "Model" }).click();
     await page.getByRole("option", { name: /Balanced/ }).first().waitFor();
     await shot("27b-role-card-model");

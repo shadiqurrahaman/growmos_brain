@@ -3,6 +3,7 @@ import { CheckmarkCircle24Regular } from "@fluentui/react-icons";
 import type { Agent, Suggestion } from "@growmos/shared";
 import { useCallback, useEffect, useState } from "react";
 import { AgentAvatar } from "../components/AgentAvatar";
+import { errorText, useNotify } from "../components/notify";
 import { SuggestionCard } from "../components/SuggestionCard";
 
 const useStyles = makeStyles({
@@ -24,18 +25,24 @@ const useStyles = makeStyles({
 
 export function ApprovalsPage({ toasterId }: { toasterId: string }) {
   const s = useStyles();
+  const notify = useNotify(toasterId);
   const [rows, setRows] = useState<{ agent: Agent; items: Suggestion[] }[] | null>(null);
 
   const load = useCallback(async () => {
-    const agents = await window.growmos.agents.list();
-    const all = await Promise.all(
-      agents.map(async (agent) => ({
-        agent,
-        items: await window.growmos.suggestions.list({ agentId: agent.id, status: "pending" }),
-      })),
-    );
-    setRows(all.filter((r) => r.items.length > 0));
-  }, []);
+    try {
+      const agents = await window.growmos.agents.list();
+      const all = await Promise.all(
+        agents.map(async (agent) => ({
+          agent,
+          items: await window.growmos.suggestions.list({ agentId: agent.id, status: "pending" }),
+        })),
+      );
+      setRows(all.filter((r) => r.items.length > 0));
+    } catch (err) {
+      notify(errorText(err), "error");
+      setRows((prev) => prev ?? []);
+    }
+  }, [notify]);
   useEffect(() => void load(), [load]);
 
   if (!rows) return null;

@@ -1,4 +1,4 @@
-import { Button, Checkbox, Field, Input, makeStyles, Tag, TagGroup, Textarea, tokens } from "@fluentui/react-components";
+import { Button, Checkbox, Field, Input, Label, makeStyles, Tag, TagGroup, Textarea, tokens, useId } from "@fluentui/react-components";
 import { Add20Regular } from "@fluentui/react-icons";
 import type { KbTable, ProviderModelChoices, RoleCard } from "@growmos/shared";
 import { useState } from "react";
@@ -31,6 +31,7 @@ export function RoleCardForm({
   modelsLoading?: boolean;
 }) {
   const s = useStyles();
+  const tablesLabel = useId("tables");
   const [never, setNever] = useState("");
   const set = (patch: Partial<RoleCard>) => onChange({ ...card, ...patch });
 
@@ -81,8 +82,11 @@ export function RoleCardForm({
         )}
       </Field>
 
-      <Field label="Knowledge">
-        <div className={s.tables} role="group" aria-label="Knowledge tables">
+      <div role="group" aria-labelledby={tablesLabel}>
+        <Label id={tablesLabel} weight="semibold">
+          Knowledge
+        </Label>
+        <div className={s.tables}>
           <Checkbox checked disabled label={ownTable || "own table"} />
           {others.map((t) => (
             <Checkbox
@@ -93,7 +97,7 @@ export function RoleCardForm({
             />
           ))}
         </div>
-      </Field>
+      </div>
 
       <Field label="Model">
         <ModelSelect choices={choices} value={card.model} onChange={(model) => set({ model })} loading={modelsLoading} />

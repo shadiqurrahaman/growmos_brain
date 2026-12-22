@@ -1,53 +1,84 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { UserError } from "./knowledge";
 
-/** The part of Electron's `safeStorage` we use (Windows DPAPI: only this Windows user can decrypt). */
+/**
+ * The part of Electron's `safeStorage` we use, in its async form (Windows DPAPI: only this Windows user can
+ * decrypt). `decryptString` returns `shouldReEncrypt` when the OS key changed and the value should be saved again.
+ */
 export type SecretCrypto = {
-  isEncryptionAvailable(): boolean;
-  encryptString(plain: string): Buffer;
-  decryptString(encrypted: Buffer): string;
+  isEncryptionAvailable(): Promise<boolean>;
+  encryptString(plain: string): Promise<Buffer>;
+  decryptString(encrypted: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
 };
 
 /**
- * Keeps secrets (the AI key) encrypted in one file each inside the data folder.
- * The plain text exists only in this process's memory, and only `get` returns it:
- * nothing in the IPC layer exposes it to the screens.
+ * Keeps secrets (the AI keys) encrypted in one file each inside the data folder.
+ * Decrypting is async, so `load()` reads every file once at start-up and keeps the plain values in memory only
+ * (never on disk, never logged). After that `has`/`get`/`canStore` are synchronous and fast, which keeps status() fast.
+ * Nothing in the IPC layer exposes `get` to the screens.
+ *
+ * Compatibility: files written by the old sync `safeStorage.encryptString` decrypt with `decryptStringAsync`
+ * (Electron documents the formats as interchangeable), so existing saved keys keep working.
  */
 export class SecretStore {
+  private values = new Map<string, string>();
+  private available = false;
+
   constructor(private dir: string, private crypto: SecretCrypto) {}
 
   private file(name: string) {
     return join(this.dir, `${name}.secret`);
   }
 
-  canStore(): boolean {
-    return this.crypto.isEncryptionAvailable();
+  /** Checks that encryption works and decrypts every saved secret into memory. Call once at start-up. */
+  async load(): Promise<void> {
+    this.available = await this.crypto.isEncryptionAvailable().catch(() => false);
+    this.values.clear();
+    if (!existsSync(this.dir)) return;
+    for (const f of readdirSync(this.dir)) {
+      if (!f.endsWith(".secret")) continue;
+      const name = f.slice(0, -".secret".length);
+      try {
+        let out = await this.crypto.decryptString(readFileSync(this.file(name)));
+        if (out.shouldReEncrypt) {
+          // The OS key changed: decrypt again for the new value and save it in the new form.
+          out = await this.crypto.decryptString(readFileSync(this.file(name)));
+          writeFileSync(this.file(name), await this.crypto.encryptString(out.result));
+        }
+        this.values.set(name, out.result);
+      } catch {
+        // Can't be decrypted here (copied data folder, new Windows profile): stays "saved but unreadable".
+      }
+    }
   }
 
+  canStore(): boolean {
+    return this.available;
+  }
+
+  /** A secret file exists (it may still be unreadable on this PC). */
   has(name: string): boolean {
     return existsSync(this.file(name));
   }
 
-  set(name: string, value: string) {
-    if (!this.crypto.isEncryptionAvailable()) {
+  async set(name: string, value: string) {
+    if (!this.available && !(await this.crypto.isEncryptionAvailable().catch(() => false))) {
       throw new UserError("This PC can't store the key safely. Sign in to Windows normally and try again.");
     }
+    this.available = true;
     mkdirSync(this.dir, { recursive: true });
-    writeFileSync(this.file(name), this.crypto.encryptString(value));
+    writeFileSync(this.file(name), await this.crypto.encryptString(value));
+    this.values.set(name, value);
   }
 
-  /** The plain value, or null when none is saved or it can't be decrypted (for example on another PC). */
+  /** The plain value, or null when none is saved or it can't be decrypted on this PC. */
   get(name: string): string | null {
-    if (!this.has(name)) return null;
-    try {
-      return this.crypto.decryptString(readFileSync(this.file(name)));
-    } catch {
-      return null;
-    }
+    return this.has(name) ? (this.values.get(name) ?? null) : null;
   }
 
   delete(name: string) {
     rmSync(this.file(name), { force: true });
+    this.values.delete(name);
   }
 }

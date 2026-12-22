@@ -16,6 +16,7 @@ import { Sparkle20Regular } from "@fluentui/react-icons";
 import { toTableName, type Agent, type AgentTemplate, type KbTable, type RoleCard } from "@growmos/shared";
 import { useEffect, useState } from "react";
 import { useModelChoices } from "../modelChoices";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { errorText, useNotify } from "./notify";
 import { RoleCardForm } from "./RoleCardForm";
 import { DESCRIBE, TemplateTiles } from "./TemplateTiles";
@@ -62,11 +63,20 @@ export function NewAgentDialog({
   const [card, setCard] = useState<RoleCard>(BLANK);
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
-    void window.growmos.agents.templates().then(setTemplates);
-    void window.growmos.kb.listTables().then(setTables);
+    if (!open) {
+      setReady(false);
+      return;
+    }
+    Promise.all([window.growmos.agents.templates(), window.growmos.kb.listTables()])
+      .then(([t, k]) => {
+        setTemplates(t);
+        setTables(k);
+        setReady(true);
+      })
+      .catch((err: unknown) => notify(errorText(err), "error"));
     setName("");
     setCard(BLANK);
     setDescription("");
@@ -76,9 +86,9 @@ export function NewAgentDialog({
 
   // Jump past the first step when a tile elsewhere asked for it.
   useEffect(() => {
-    if (open && initial && templates.length > 0) pick(initial);
+    if (open && initial && ready) pick(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initial, templates]);
+  }, [open, initial, ready]);
 
   const existing = new Set(tables.map((t) => t.name));
 
@@ -134,6 +144,7 @@ export function NewAgentDialog({
         <DialogBody>
           <DialogTitle>New agent</DialogTitle>
           <DialogContent>
+            <ErrorBoundary key={step}>
             <div className={s.body}>
               {step === "pick" && <TemplateTiles templates={templates} onPick={pick} />}
 
@@ -164,6 +175,7 @@ export function NewAgentDialog({
                 </>
               )}
             </div>
+            </ErrorBoundary>
           </DialogContent>
           <DialogActions>
             {step !== "pick" && (

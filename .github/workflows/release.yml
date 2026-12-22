@@ -41,16 +41,27 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Create the release first, on this exact commit. electron-builder uploads several files
+      # Create the release first, as a DRAFT on this exact commit. electron-builder uploads several files
       # in parallel and each would otherwise try to create the release (race -> 422, files missing).
-      - name: Create release v0.1.${{ github.run_number }}
+      # A draft is invisible to installed apps, so a failed build never leaves an empty "Latest" release.
+      # Safe to re-run: an existing draft with this tag is reused.
+      - name: Create draft release v0.1.${{ github.run_number }}
         shell: bash
-        run: gh release create "v0.1.${{ github.run_number }}" --target "${{ github.sha }}" --title "0.1.${{ github.run_number }}" --notes "Build from ${{ github.ref_name }} (${{ github.sha }})"
+        run: |
+          TAG="v0.1.${{ github.run_number }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --target "${{ github.sha }}" --title "0.1.${{ github.run_number }}" --notes "Build from ${{ github.ref_name }} (${{ github.sha }})"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Package and publish
+      - name: Package and upload
         working-directory: apps/desktop
         run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only now, with the installer, blockmap and latest.yml uploaded, make it public and Latest.
+      - name: Publish release v0.1.${{ github.run_number }}
+        shell: bash
+        run: gh release edit "v0.1.${{ github.run_number }}" --draft=false --latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

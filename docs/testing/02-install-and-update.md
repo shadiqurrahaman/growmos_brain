@@ -65,6 +65,8 @@ Tick each box as you go. If something looks different from what's written here, 
 
 ## Part F: Getting an update
 
+> **Version 0.1.2 can't update itself** (a bug, fixed in the next version). If you have 0.1.2, install the next version once by hand (Parts B and C). From then on updates arrive by themselves.
+
 You don't have to do anything to get updates. GrowMos checks for a new version when it starts and then every hour. It downloads quietly in the background.
 
 For this test, the owner will tell you when a new version has been published.

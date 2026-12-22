@@ -1,8 +1,15 @@
-import { app } from "electron";
-import electronUpdater from "electron-updater";
 import type { UpdateStatus } from "@growmos/shared";
 
-const { autoUpdater } = electronUpdater;
+/** The part of electron-updater's `autoUpdater` we use (injected so it can be tested without Electron). */
+export type AutoUpdaterLike = {
+  allowPrerelease: boolean;
+  autoDownload: boolean;
+  autoInstallOnAppQuit: boolean;
+  logger: unknown;
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  checkForUpdates(): Promise<unknown>;
+  quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
+};
 const HOUR = 60 * 60 * 1000;
 
 /**
@@ -16,7 +23,10 @@ export class Updater {
   private timer: NodeJS.Timeout | null = null;
 
   /** `beforeRestart` lets the app drop its "hide to tray" behaviour so quitAndInstall really quits. */
-  constructor(private beforeRestart: () => void) {}
+  constructor(
+    private beforeRestart: () => void,
+    private deps: { isPackaged: boolean; autoUpdater: AutoUpdaterLike },
+  ) {}
 
   getStatus(): UpdateStatus {
     return this.status;
@@ -28,18 +38,19 @@ export class Updater {
   }
 
   start() {
-    if (!app.isPackaged) return;
+    if (!this.deps.isPackaged) return;
+    const autoUpdater = this.deps.autoUpdater;
     autoUpdater.allowPrerelease = true;
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.logger = console;
 
     autoUpdater.on("checking-for-update", () => this.set({ state: "checking" }));
-    autoUpdater.on("update-available", (info) => this.set({ state: "downloading", progress: 0, version: info.version }));
+    autoUpdater.on("update-available", (info: { version: string }) => this.set({ state: "downloading", progress: 0, version: info.version }));
     autoUpdater.on("update-not-available", () => this.set({ state: "idle", progress: 0, version: null }));
-    autoUpdater.on("download-progress", (p) => this.set({ state: "downloading", progress: Math.round(p.percent) }));
-    autoUpdater.on("update-downloaded", (info) => this.set({ state: "ready", progress: 100, version: info.version }));
-    autoUpdater.on("error", (err) => {
+    autoUpdater.on("download-progress", (p: { percent: number }) => this.set({ state: "downloading", progress: Math.round(p.percent) }));
+    autoUpdater.on("update-downloaded", (info: { version: string }) => this.set({ state: "ready", progress: 100, version: info.version }));
+    autoUpdater.on("error", (err: { message?: string } | undefined) => {
       console.error("[updater]", err?.message ?? err);
       // Silent for the owner: keep a finished download, otherwise go back to idle.
       if (this.status.state !== "ready") this.set({ state: "idle", progress: 0, version: null });
@@ -52,13 +63,13 @@ export class Updater {
   restart() {
     if (this.status.state !== "ready") return;
     this.beforeRestart();
-    autoUpdater.quitAndInstall(true, true);
+    this.deps.autoUpdater.quitAndInstall(true, true);
   }
 
   private check() {
     // Don't restart a check while an update is downloaded or downloading.
     if (this.status.state === "ready" || this.status.state === "downloading") return;
-    autoUpdater.checkForUpdates().catch((err) => console.error("[updater]", err?.message ?? err));
+    this.deps.autoUpdater.checkForUpdates().catch((err: { message?: string } | undefined) => console.error("[updater]", err?.message ?? err));
   }
 
   private set(patch: Partial<UpdateStatus>) {

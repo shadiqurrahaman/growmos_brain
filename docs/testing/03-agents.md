@@ -159,6 +159,8 @@ Tick each box as you go. If something looks different from what's written here, 
 
 ## If something goes wrong
 
+- **An OpenAI key is refused although it works elsewhere:** the key may be a "restricted" key. In your OpenAI account, give it permission to read **Models**, or make a normal key.
+
 - **Your AI credit has run out. Add credit on openrouter.ai and try again.** Add credit on openrouter.ai, then try again.
 - **Your AI key wasn't accepted. Check it in Settings.** Copy the key again from openrouter.ai and save it again.
 - **That doesn't look like an AI key. Copy it again from OpenRouter.** You copied too little or too much.

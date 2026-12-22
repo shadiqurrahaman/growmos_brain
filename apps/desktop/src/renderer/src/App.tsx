@@ -11,6 +11,8 @@ import {
 } from "@fluentui/react-icons";
 import type { EmbeddingStatus, UpdateStatus } from "@growmos/shared";
 import { useEffect, useState, type ReactElement } from "react";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { useNotify } from "./components/notify";
 import { NewAgentDialog } from "./components/NewAgentDialog";
 import { AgentPage } from "./pages/AgentPage";
 import { AgentsPage } from "./pages/AgentsPage";
@@ -118,6 +120,18 @@ export function App() {
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const toasterId = useId("toaster");
+  const notify = useNotify(toasterId);
+
+  // Nothing fails silently: any rejected call nobody handled becomes a short toast.
+  useEffect(() => {
+    const onRejection = (e: PromiseRejectionEvent) => {
+      e.preventDefault();
+      console.error("Unhandled rejection:", e.reason);
+      notify(e.reason instanceof Error ? e.reason.message : "Something went wrong. Please try again.", "error");
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => window.removeEventListener("unhandledrejection", onRejection);
+  }, [notify]);
 
   useEffect(() => {
     void window.growmos.embeddings.status().then(setEmbedding);
@@ -188,7 +202,8 @@ export function App() {
         </nav>
 
         <main className={s.main}>
-          {page === "home" && <HomePage go={go} newAgent={() => setNewAgent({ initial: null })} />}
+          <ErrorBoundary key={`${page}:${agentId ?? ""}`}>
+          {page === "home" && <HomePage toasterId={toasterId} go={go} newAgent={() => setNewAgent({ initial: null })} />}
           {page === "knowledge" && (
             <KnowledgePage
               toasterId={toasterId}
@@ -210,8 +225,10 @@ export function App() {
           {(page === "tasks" || page === "usage") && (
             <ComingSoon title={NAV.find((n) => n.id === page)!.label} icon={NAV.find((n) => n.id === page)!.icon} />
           )}
+          </ErrorBoundary>
         </main>
       </div>
+      <ErrorBoundary fallback={null}>
       <NewAgentDialog
         open={newAgent !== null}
         initial={newAgent?.initial ?? null}
@@ -223,6 +240,7 @@ export function App() {
           setPage("agents");
         }}
       />
+      </ErrorBoundary>
       <Toaster toasterId={toasterId} position="bottom-end" />
     </div>
   );

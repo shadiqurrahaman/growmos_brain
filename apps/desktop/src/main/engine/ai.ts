@@ -15,6 +15,8 @@ const GOOGLE_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const ANTHROPIC_BASE = "https://api.anthropic.com/v1";
 const OPENAI_BASE = "https://api.openai.com/v1";
 const MODELS_TTL_MS = 60 * 60 * 1000;
+const HTTP_TIMEOUT_MS = 15_000;
+const ENSURE_WAIT_MS = 4_000;
 
 /** Model ids of every provider except OpenRouter carry a prefix; OpenRouter ids stay as they are (older cards keep working). */
 const PREFIX: Record<AiProvider, string> = { anthropic: "anthropic:", openai: "openai:", google: "google:", openrouter: "openrouter:" };
@@ -67,6 +69,7 @@ export function detectProvider(key: string): AiProvider {
 export class AiService {
   private modelsCache: Partial<Record<AiProvider, { at: number; models: AiModel[] }>> = {};
   private ensuring: Promise<void> | null = null;
+  private ensureAgain = false;
 
   constructor(
     private db: Db,
@@ -78,8 +81,17 @@ export class AiService {
     return Boolean(this.opts.fake);
   }
 
+  /** Every outbound request gets a 15 s timeout, so a stuck connection can't hang Save or Test. */
   private http(): typeof fetch {
-    return this.opts.fetch ?? fetch;
+    const base = this.opts.fetch ?? fetch;
+    return ((input, init) => base(input, { ...init, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) })) as typeof fetch;
+  }
+
+  /** Waits for the automatic default for at most a few seconds, so saving a key returns promptly. */
+  private async ensureSoon() {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.ensureDefaultModel(), new Promise<void>((r) => (timer = setTimeout(r, ENSURE_WAIT_MS)))]);
+    clearTimeout(timer);
   }
 
   private meta(key: string): string | null {
@@ -126,13 +138,13 @@ export class AiService {
   }
 
   /** Format check and store, without asking the provider. `setKey` is what the screens call. */
-  saveKey(key: string, provider: AiProvider = detectProvider(key)) {
+  async saveKey(key: string, provider: AiProvider = detectProvider(key)) {
     const trimmed = typeof key === "string" ? key.trim() : "";
     this.checkProvider(provider);
     if (trimmed.length < 8 || trimmed.length > 400 || /\s/.test(trimmed)) {
       throw new UserError(`That doesn't look like an AI key. Copy it again from ${PROVIDER_NAME[provider]}.`);
     }
-    this.secrets.set(SECRET[provider], trimmed);
+    await this.secrets.set(SECRET[provider], trimmed);
   }
 
   /** Checks the key with the provider and saves it only if it works. Other providers' keys are untouched. */
@@ -146,9 +158,9 @@ export class AiService {
       const probe = await this.probe(p, trimmed);
       if (!probe.valid) throw new UserError(`That key didn't work with ${PROVIDER_NAME[p]}.`);
     }
-    this.saveKey(trimmed, p);
+    await this.saveKey(trimmed, p);
     delete this.modelsCache[p];
-    await this.ensureDefaultModel();
+    await this.ensureSoon();
   }
 
   clearKey(provider: AiProvider = "openrouter") {
@@ -199,7 +211,7 @@ export class AiService {
     const p = this.checkProvider(provider ?? this.primaryProvider());
     const probe = await this.probe(p, this.keyFor(p));
     if (!probe.valid) throw badKey(p);
-    await this.ensureDefaultModel();
+    await this.ensureSoon();
     return { limitRemaining: probe.limitRemaining };
   }
 
@@ -231,27 +243,41 @@ export class AiService {
    */
   ensureDefaultModel(): Promise<void> {
     if (this.fake || this.defaultModel()) return Promise.resolve();
-    this.ensuring ??= (async () => {
+    if (this.ensuring) {
+      // A key was saved while a run is going: run once more afterwards instead of dropping the request.
+      this.ensureAgain = true;
+      return this.ensuring;
+    }
+    this.ensuring = (async () => {
       await null; // let `this.ensuring` be assigned before the `finally` below can clear it
       try {
-        for (const p of PROVIDER_IDS) {
-          if (!this.providerStatus(p).hasKey) continue;
-          try {
-            const picks = pickFor(p, await this.listModels({ provider: p }));
-            const pick = (["balanced", "best", "budget"] as const).map((t) => picks.find((x) => x.tag === t)).find(Boolean);
-            if (!pick || this.defaultModel()) continue;
-            this.setDefaultModel(pick.id);
-            this.setMeta("ai_default_auto", "1");
-            return;
-          } catch {
-            // This provider's list failed (offline, bad key): try the next one; we retry next start.
-          }
-        }
+        do {
+          this.ensureAgain = false;
+          await this.ensureOnce();
+        } while (this.ensureAgain && !this.defaultModel());
       } finally {
         this.ensuring = null;
       }
     })();
     return this.ensuring;
+  }
+
+  private async ensureOnce() {
+    for (const p of PROVIDER_IDS) {
+      if (this.defaultModel()) return;
+      if (!this.providerStatus(p).hasKey) continue;
+      try {
+        const picks = pickFor(p, await this.listModels({ provider: p }));
+        const pick = (["balanced", "best", "budget"] as const).map((t) => picks.find((x) => x.tag === t)).find(Boolean);
+        if (!pick) continue;
+        if (this.defaultModel()) return; // someone set one while we were waiting: never override
+        this.setDefaultModel(pick.id);
+        this.setMeta("ai_default_auto", "1");
+        return;
+      } catch {
+        // This provider's list failed (offline, bad key): try the next one; we retry next start.
+      }
+    }
   }
 
   /** The suggested models of every provider that has a working key. */
@@ -573,7 +599,7 @@ export function pickRecommendedOpenAi(models: AiModel[]): RecommendedModel[] {
     return newestBy(strict.length ? strict : base.filter((m) => re.test(m.id)));
   };
   return asPicks([
-    ["best", pool(/^openai:gpt-\d+(\.\d+)?(o)?(-pro)?$/)],
+    ["best", pool(/^openai:gpt-\d+(\.\d+)?(o)?$/)], // no -pro: very expensive and not for plain chat
     ["balanced", pool(/^openai:gpt-\d+(\.\d+)?(o)?-mini$/)],
     ["budget", pool(/^openai:gpt-\d+(\.\d+)?(o)?-nano$/)],
   ]);
@@ -611,7 +637,13 @@ export function toUserError(err: unknown, provider: AiProvider = "openrouter"): 
     if (typeof e.responseBody === "string") message += ` ${e.responseBody}`;
   }
   if (status === 401 || status === 403 || /API key not valid|API_KEY_INVALID|API key expired/i.test(message)) return badKey(provider);
-  if (status === 402) return new UserError("Your AI credit has run out. Add credit on openrouter.ai and try again.");
+  if (status === 402 || /credit balance/i.test(message)) {
+    return new UserError(
+      provider === "openrouter"
+        ? "Your AI credit has run out. Add credit to your OpenRouter account (openrouter.ai) and try again."
+        : `Your AI credit has run out. Add credit to your ${PROVIDER_NAME[provider]} account and try again.`,
+    );
+  }
   if (/context length|maximum context|too many tokens|prompt is too long|exceeds the maximum number of tokens|input token count/i.test(message)) {
     return new UserError("This chat is too long for the model. Start a new chat.");
   }
