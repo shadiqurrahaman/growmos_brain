@@ -132,6 +132,7 @@ try {
       await window.growmos.chats.send({ chatId, text: "Another plan please" });
       const msg = await done;
       const rejected = await window.growmos.plans.reject(msg.planId);
+      await new Promise((r) => setTimeout(r, 300)); // pushed events can arrive just after the reply
       off();
       return { rejected, pushed };
     }, master.chatId);

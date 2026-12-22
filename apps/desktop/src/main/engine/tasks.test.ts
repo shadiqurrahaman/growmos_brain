@@ -205,10 +205,10 @@ describe("edit, approve, reject", () => {
   it("a suggested agent is created in one step and the task is queued (approved plan) or kept as a draft", async () => {
     const p = plan([t("Reel", null, { suggestedAgent: { name: "Reel Planner", job: "Plans reels", never: ["Publish"], instructions: "Be short" } })]);
     // Before approval: the agent is made and attached, the task stays a draft.
-    const q = plan([t("Reel 2", null, { suggestedAgent: { name: "Reel Planner", job: "Plans reels", never: [], instructions: "" } })]);
+    const q = plan([t("Reel 2", null, { suggestedAgent: { name: "Reel Maker 2", job: "Plans reels", never: [], instructions: "" } })]);
     const early = tasks.createSuggestedAgent(q.tasks[0].id);
     expect(tasks.get(q.tasks[0].id)).toMatchObject({ status: "draft", agentId: early.id, suggestedAgent: null });
-    expect(early.slug).toBe("reel_planner");
+    expect(early.slug).toBe("reel_maker_2");
 
     tasks.approvePlan(p.id);
     expect(tasks.get(p.tasks[0].id)?.status).toBe("needs_agent");
@@ -669,5 +669,50 @@ describe("review fixes", () => {
     const sent = chats.send({ chatId: master.info().chatId, text: "Please give me an explanation" });
     await sent.done;
     expect(chats.getMessage(sent.assistantMessage.id)!.planId).toBeNull();
+  });
+
+  it("a suggestion for an agent that already exists uses that agent (plan and approve)", async () => {
+    const a = agents.create({ name: "Reel Planner", card: { job: "Plans reels" } });
+    const sug = { name: " reel planner ", job: "x", never: [], instructions: "" };
+    const p = plan([t("One", null, { suggestedAgent: sug })]);
+    expect(p.tasks[0]).toMatchObject({ agentId: a.id, suggestedAgent: null, status: "draft" });
+    // Created after planning: approve picks it up.
+    const q = plan([t("Two", null, { suggestedAgent: { ...sug, name: "Later Agent" } })]);
+    const later = agents.create({ name: "Later agent", card: { job: "Later" } });
+    const approved = tasks.approvePlan(q.id);
+    expect(approved.tasks[0]).toMatchObject({ agentId: later.id, suggestedAgent: null });
+    expect(approved.tasks[0].status).toBe("working");
+    await tasks.whenIdle();
+  });
+
+  it("an archived agent with the same name is not reused", () => {
+    const a = agents.create({ name: "Reel Planner", card: { job: "Plans reels" } });
+    agents.setStatus(a.id, "archived");
+    const p = plan([t("One", null, { suggestedAgent: { name: "Reel Planner", job: "x", never: [], instructions: "" } })]);
+    expect(p.tasks[0].agentId).toBeNull();
+    expect(p.tasks[0].suggestedAgent?.name).toBe("Reel Planner");
+  });
+
+  it("createSuggestedAgent never duplicates, and serves every task of the plan that suggests the same agent", async () => {
+    const sug = { name: "Reel Planner", job: "Plans reels", never: [], instructions: "" };
+    const p = plan([t("A", null, { suggestedAgent: sug }), t("B", null, { suggestedAgent: { ...sug, name: "REEL planner" } }), t("C", null, { suggestedAgent: { ...sug, name: "Other" } })]);
+    const r = plan([t("D", null, { suggestedAgent: sug })]); // planned before the agent exists
+    tasks.approvePlan(p.id);
+    const agent = tasks.createSuggestedAgent(p.tasks[0].id);
+    expect(tasks.get(p.tasks[1].id)).toMatchObject({ agentId: agent.id, suggestedAgent: null });
+    expect(tasks.get(p.tasks[2].id)).toMatchObject({ agentId: null, status: "needs_agent" });
+    await tasks.whenIdle();
+    expect(agents.list().filter((x) => /reel planner/i.test(x.name))).toHaveLength(1);
+    // Made elsewhere in the meantime: the same agent is used.
+    const rr = tasks.createSuggestedAgent(r.tasks[0].id);
+    expect(rr.id).toBe(agent.id);
+    expect(agents.list().filter((x) => /reel planner/i.test(x.name))).toHaveLength(1);
+  });
+
+  it("the master prompt tells it to reuse existing agents", () => {
+    writer();
+    const text = buildMasterPrompt(master.record(), []);
+    expect(text).toContain("Writer (id:");
+    expect(text).toContain("never suggest one with the same name");
   });
 });

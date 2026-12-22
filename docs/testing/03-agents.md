@@ -4,7 +4,7 @@
 
 **What this checks:** you connect your AI key, create an agent, chat with it, fix it with your feedback, and see its versions.
 **Time needed:** about 45 minutes.
-**You need:** this PC with internet, and your **OpenRouter key**. Keys are made at **openrouter.ai** under **Keys**. The account needs some credit. A few dollars is plenty.
+**You need:** this PC with internet, and an AI key from one provider: **Claude**, **OpenAI**, **Google Gemini** or **OpenRouter**. The account needs some credit. A few dollars is plenty.
 
 **Never paste your key in a chat, an email or a screenshot.** Only paste it into GrowMos, in Part B.
 
@@ -26,19 +26,21 @@ Tick each box as you go. If something looks different from what's written here, 
 ## Part B: Connect the AI
 
 4. Click **Settings**.
-   - [ ] You see a box called **AI** with a red chip **No key**.
-5. Click the **AI key** field and paste your OpenRouter key. The dots are normal.
+   - [ ] You see a box called **AI** with four rows: **Claude**, **OpenAI**, **Google Gemini** and **OpenRouter**.
+   - [ ] Each row has a chip **No key**, a field **Paste key** and a button **Save key**.
+5. In the row of **your** provider, click the field and paste your key. The dots are normal.
 6. Click **Save key**.
-   - [ ] A message says **Key saved**.
-   - [ ] The field now says **Key saved**. The key itself is never shown again.
+   - [ ] GrowMos checks the key with the provider first. Then a message says **Key saved**.
+   - [ ] The chip turns green and says **Connected**. Next to it you see dots and the last 4 characters of the key, like **••••ab12**. The full key is never shown again.
+   - [ ] The row now has **Test**, **Replace** and **Remove**.
 7. Click **Test**.
    - [ ] A message says **Connected**.
-   - [ ] The chip is green and says **Connected**.
-8. Click the **Default model** field and type part of a name, for example `claude` or `gpt`.
-   - [ ] A list shows matching models. Each has a price, like **$0.15 in · $0.60 out per 1M** (dollars per million words, roughly).
-   - [ ] Some models have a small **warning icon**. Hover over it: **Can't draft agents**.
-9. Pick a model **without** the warning icon. Cheap ones are fine for testing.
-   - [ ] The field shows the model name you picked.
+8. Optional: in a row of **another** provider, paste any wrong text and click **Save key**.
+   - [ ] A message says **That key didn't work with** and the provider name (for example **Claude**). Nothing is saved. The chip stays **No key**.
+9. Look under **Default model**.
+   - [ ] A group of tiles for each provider that has a key. Each tile shows a label (**Best quality**, **Balanced** or **Lowest cost**), a model name and a price like **$0.15 in · $0.60 out per 1M** (dollars per million words, roughly).
+   - [ ] One tile is selected (blue, with a tick). A small chip **Auto** shows if GrowMos chose it for you.
+   - [ ] Click a different tile, for example **Lowest cost**. It becomes selected and the **Auto** chip goes away. Cheap models are fine for testing.
 
 ## Part C: Add knowledge for the agent to use
 
@@ -146,11 +148,11 @@ Tick each box as you go. If something looks different from what's written here, 
 44. Click the **bin icon**, then confirm.
     - [ ] A message says: **An agent uses this table. Remove it from the agent first.**
     - [ ] The table is still there.
-45. Click **Settings**, then **Remove key**.
+45. Click **Settings**. In your provider's row click **Remove**, then confirm.
     - [ ] A message says **Key removed**. The chip says **No key**.
 46. Open **Agents**, **Content writer**, **Chat**. Send `Hello`.
-    - [ ] A message says: **Add your AI key in Settings.**
-47. Go to **Settings**, paste your key, click **Save key**, then **Test**.
+    - [ ] A message asks you to add your key, naming the provider, for example: **Add your Google Gemini key in Settings.**
+47. Go to **Settings**, paste your key in your provider's row, click **Save key**, then **Test**.
     - [ ] The chip says **Connected** again.
 48. Send `Hello` again in the chat.
     - [ ] The agent answers.
@@ -161,15 +163,15 @@ Tick each box as you go. If something looks different from what's written here, 
 
 - **An OpenAI key is refused although it works elsewhere:** the key may be a "restricted" key. In your OpenAI account, give it permission to read **Models**, or make a normal key.
 
-- **Your AI credit has run out. Add credit on openrouter.ai and try again.** Add credit on openrouter.ai, then try again.
-- **Your AI key wasn't accepted. Check it in Settings.** Copy the key again from openrouter.ai and save it again.
-- **That doesn't look like an AI key. Copy it again from OpenRouter.** You copied too little or too much.
-- **This model can't draft agents. Choose another default model.** In **Settings**, pick a model without the warning icon.
+- **Your AI credit has run out.** Add credit in your provider's account, then try again.
+- **Your AI key wasn't accepted. Check it in Settings.** Copy the key again from your provider and save it again with **Replace**.
+- **That key didn't work with** your provider. You copied too little or too much, or the key belongs to another provider. Copy it again.
+- **This model can't draft agents. Choose another default model.** In **Settings**, pick another tile under **Default model**.
 - **That AI model isn't available. Pick another one.** Pick another model in **Settings**.
 - **This chat is too long for the model. Start a new chat.** Click **New chat**.
 - **The AI service is busy. Try again in a moment.** Wait a minute and try again.
 - **Can't reach the AI service. Check your internet connection and try again.** Check your internet.
-- **Add your AI key in Settings.** Go to **Settings** and save your key.
+- **Add your … key in Settings.** (it names the provider) Go to **Settings** and save that provider's key.
 - **Choose an AI model in Settings first.** Pick a **Default model** in **Settings**.
 
 ## What is NOT in this version yet
@@ -179,7 +181,7 @@ Tick each box as you go. If something looks different from what's written here, 
 - Agents running by themselves on a schedule
 - Tools for agents (publishing, sending email)
 - Sign-in and copying your knowledge to the GrowMos server
-- A usage and cost page (check your spending on openrouter.ai)
+- A usage and cost page (check your spending in your provider's account)
 
 ## Reporting a problem
 

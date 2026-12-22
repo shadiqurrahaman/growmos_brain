@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { DatabaseSync } from "node:sqlite";
+import assert from "node:assert/strict";
 
 const shots = resolve(process.argv[2] ?? "e2e-shots");
 mkdirSync(shots, { recursive: true });
@@ -133,12 +134,28 @@ try {
     await nav("Home");
     await ask("Another plan please");
     await planCards().getByText("Needs approval").waitFor({ timeout: T });
+    // Its Reel Planner task is auto-assigned to the agent created earlier: no Create button.
+    assert.equal(await page.getByRole("button", { name: "Create Reel Planner" }).count(), 0);
     await nav("Approvals");
     await page.getByRole("region", { name: "Plans" }).waitFor();
     await shot("49-approvals-plan");
     await page.getByRole("button", { name: "Approve" }).click();
     await page.getByRole("region", { name: "Results to review" }).waitFor({ timeout: T });
     await shot("50-approvals-review");
+    await nav("Tasks");
+    await page.getByRole("row", { name: /Design the follow-up reel/ }).first().getByText("Reel Planner").first().waitFor();
+    assert.equal(await page.evaluate(async () => (await window.growmos.tasks.list({ status: "needs_agent" })).length), 0);
+    assert.equal(await page.evaluate(async () => (await window.growmos.agents.list()).filter((a) => a.name === "Reel Planner").length), 1);
+  });
+
+  await step("third plan asks for a new agent and is approved", async () => {
+    await nav("Home");
+    await ask("Another plan with a new agent please");
+    await planCards().getByText("Needs approval").last().waitFor({ timeout: T });
+    await nav("Approvals");
+    await page.getByRole("region", { name: "Plans" }).waitFor();
+    await page.getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("region", { name: "Plans" }).waitFor({ state: "detached", timeout: T });
   });
 
   await step("needs agent: drawer offers Assign and Create agent", async () => {
@@ -146,7 +163,7 @@ try {
     await page.getByRole("button", { name: "Needs agent" }).click();
     await page.getByRole("row").nth(1).click();
     await page.getByRole("button", { name: "Assign", exact: true }).waitFor();
-    await page.getByRole("button", { name: "Create Reel Planner" }).waitFor();
+    await page.getByRole("button", { name: "Create Story Planner" }).waitFor();
     await shot("51-drawer-needs-agent");
     await page.getByLabel("Agent", { exact: true }).selectOption({ label: "Post Writer" });
     await page.getByRole("button", { name: "Assign", exact: true }).click();
@@ -191,11 +208,17 @@ try {
     await shot("53-approvals-mixed");
     await page.getByRole("button", { name: "Reject" }).click();
     await page.getByRole("region", { name: "Agent fixes" }).waitFor({ state: "detached" });
-    // The other result from the second plan still waits: accept it from the list.
-    await page.getByRole("button", { name: /^Review / }).first().click();
-    await page.getByRole("button", { name: "Accept" }).click();
-    await page.getByText("Accepted").first().waitFor();
-    await page.getByRole("button", { name: "Close" }).click();
+    // The other results (second and third plan) still wait: accept them from the list.
+    await page.waitForFunction(async () => (await window.growmos.tasks.list({ status: ["working", "queued"] })).length === 0, null, { timeout: T });
+    for (let n = 0; n < 6; n++) {
+      if ((await page.evaluate(async () => (await window.growmos.tasks.waitingCount()).reviews)) === 0) break;
+      const review = page.getByRole("button", { name: /^Review / });
+      await review.first().waitFor({ timeout: T });
+      await review.first().click();
+      await page.getByRole("button", { name: "Accept" }).click();
+      await page.getByText("Accepted").first().waitFor();
+      await page.getByRole("button", { name: "Close" }).click();
+    }
     await page.getByText("All clear").waitFor({ timeout: T });
   });
 

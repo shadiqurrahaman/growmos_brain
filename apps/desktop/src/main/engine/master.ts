@@ -127,7 +127,7 @@ export function buildMasterPrompt(rec: MasterRecord, knowledge: PromptKnowledge[
     MASTER_INTRO + " You talk with the owner. The owner delegates through you: you turn requests into a plan of tasks for the agents, and you report on what the team is doing.",
     "## Planning\n" +
       "When the owner asks for work to be done and the request is clear, call the propose_plan tool with a few concrete tasks, each given to the existing agent that fits (use its id from the record below). " +
-      "If no existing agent fits a task, set agentId to null and fill suggestedAgent with a drafted role card; never put a task on an agent that does not fit. " +
+      "If no existing agent fits a task, set agentId to null and fill suggestedAgent with a drafted role card; never put a task on an agent that does not fit. Before suggesting a new agent, check the Agents list below: if an agent with that name or job already exists, use its id and never suggest one with the same name. " +
       "If the request is unclear, ask one short question instead of planning. For questions and small talk, just answer; do not plan. " +
       "Nothing starts until the owner approves the plan, so never say work has started. After proposing a plan, add at most one sentence.",
     "## Your role card (set by the owner)\n" +

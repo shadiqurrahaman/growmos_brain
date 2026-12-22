@@ -154,7 +154,10 @@ export class TaskService {
         if (!title || !brief) throw new UserError("A task in the plan had no title or no description.");
         // The model may give the agent's name instead of its id.
         const given = typeof t.agentId === "string" ? t.agentId.trim() : "";
-        const agentId = active.has(given) ? given : (byName.get(given.toLowerCase())?.id ?? null);
+        let agentId: string | null = active.has(given) ? given : (byName.get(given.toLowerCase())?.id ?? null);
+        // A suggestion for an agent that already exists (same name) just uses that agent.
+        const wanted = t.suggestedAgent && typeof t.suggestedAgent === "object" ? cut((t.suggestedAgent as Record<string, unknown>).name, LIMITS.suggestName) : "";
+        if (!agentId && wanted) agentId = byName.get(wanted.toLowerCase())?.id ?? null;
         // No fitting agent: keep a drafted one so the owner can create it with one click.
         const suggested = agentId ? null : cleanSuggested(t.suggestedAgent, title, brief);
         const taskId = randomUUID();
@@ -257,6 +260,11 @@ export class TaskService {
         if (agentId && (!agent || agent.status !== "active")) {
           agentId = null;
           suggested = JSON.stringify(cleanSuggested(null, r.title, r.brief));
+        }
+        // Its suggested agent may exist by now: use it.
+        if (!agentId && suggested) {
+          const same = this.findActiveByName((JSON.parse(suggested) as SuggestedAgent).name);
+          if (same) (agentId = same.id), (suggested = null);
         }
         const status: TaskStatus = agentId ? "queued" : "needs_agent";
         this.db.prepare("UPDATE tasks SET status = ?, agent_id = ?, suggested_agent = ?, updated_at = ? WHERE id = ?").run(status, agentId, suggested, at, r.id);
@@ -385,8 +393,17 @@ export class TaskService {
     const reassign = row.status === "failed" || row.status === "cancelled";
     const s = row.suggested_agent ? (JSON.parse(row.suggested_agent) as SuggestedAgent) : reassign ? cleanSuggested(null, row.title, row.brief) : null;
     if (!s) throw new UserError("This task has no suggested agent.");
-    const agent = this.agents.create({ name: s.name, card: { job: s.job, never: s.never, instructions: s.instructions } });
+    // The agent may exist by now (another task of the plan made it): use it, never a duplicate.
+    const existing = this.findActiveByName(s.name);
+    const agent = existing ?? this.agents.create({ name: s.name, card: { job: s.job, never: s.never, instructions: s.instructions } });
     this.assign(id, agent.id);
+    // Other tasks of the same plan waiting for an agent of that name get it too.
+    const others = this.db
+      .prepare("SELECT id, suggested_agent FROM tasks WHERE plan_id = ? AND id != ? AND agent_id IS NULL AND status IN ('draft', 'needs_agent') AND suggested_agent IS NOT NULL")
+      .all(row.plan_id, id) as { id: string; suggested_agent: string }[];
+    for (const o of others) {
+      if ((JSON.parse(o.suggested_agent) as SuggestedAgent).name.trim().toLowerCase() === agent.name.trim().toLowerCase()) this.assign(o.id, agent.id);
+    }
     return agent;
   }
 
@@ -575,6 +592,11 @@ export class TaskService {
 
   private row(id: string): TaskRow | undefined {
     return this.db.prepare(`${TASK_SQL} WHERE t.id = ?`).get(id) as TaskRow | undefined;
+  }
+
+  private findActiveByName(name: string): Agent | null {
+    const n = name.trim().toLowerCase();
+    return this.agents.list().find((a) => a.name.trim().toLowerCase() === n) ?? null;
   }
 
   /** Tasks that can be given another agent: not started yet, failed, or cancelled in an approved plan. */

@@ -115,15 +115,17 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
  */
 async function planStream(system: string, lastUser: string, delayMs: number) {
   const agentId = /\(id: ([0-9a-f-]{36})\)/.exec(system)?.[1] ?? null;
+  // "new agent" in the message: different titles and a different suggested agent ("Story Planner").
+  const fresh = /new agent/i.test(lastUser);
   const input = {
     summary: "Two steps for your request",
     tasks: [
-      { title: "Write the first draft", brief: `Do this for the owner: ${lastUser.trim().slice(0, 200)}`, agentId, suggestedAgent: null, due: null },
+      { title: fresh ? "Draft the story outline" : "Write the first draft", brief: `Do this for the owner: ${lastUser.trim().slice(0, 200)}`, agentId, suggestedAgent: null, due: null },
       {
-        title: "Design the follow-up reel",
-        brief: "Plan and script a short follow-up reel.",
+        title: fresh ? "Plan the story series" : "Design the follow-up reel",
+        brief: fresh ? "Plan a short story series." : "Plan and script a short follow-up reel.",
         agentId: null,
-        suggestedAgent: { name: "Reel Planner", job: "Plans and scripts short reels.", never: ["Publish anything"], instructions: "Keep scripts under 60 seconds." },
+        suggestedAgent: { name: fresh ? "Story Planner" : "Reel Planner", job: fresh ? "Plans story series." : "Plans and scripts short reels.", never: ["Publish anything"], instructions: "Keep scripts under 60 seconds." },
         due: null,
       },
     ],
