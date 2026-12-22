@@ -11,6 +11,10 @@ import {
 } from "@fluentui/react-icons";
 import type { EmbeddingStatus, UpdateStatus } from "@growmos/shared";
 import { useEffect, useState, type ReactElement } from "react";
+import { NewAgentDialog } from "./components/NewAgentDialog";
+import { AgentPage } from "./pages/AgentPage";
+import { AgentsPage } from "./pages/AgentsPage";
+import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { ComingSoon } from "./pages/ComingSoon";
 import { FilesPage } from "./pages/FilesPage";
 import { HomePage } from "./pages/HomePage";
@@ -107,6 +111,9 @@ export function App() {
     setFocusTable(table ?? null);
     setPage(p);
   };
+  const [agentId, setAgentId] = useState<string | null>(null);
+  // The New agent dialog: closed, or open (optionally on a template tile / "describe").
+  const [newAgent, setNewAgent] = useState<{ initial: string | null } | null>(null);
   const [query, setQuery] = useState("");
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -169,7 +176,10 @@ export function App() {
               key={item.id}
               className={mergeClasses(s.navItem, page === item.id && s.navActive)}
               aria-current={page === item.id ? "page" : undefined}
-              onClick={() => setPage(item.id)}
+              onClick={() => {
+                setPage(item.id);
+                if (item.id === "agents") setAgentId(null);
+              }}
             >
               {item.icon}
               {item.label}
@@ -178,7 +188,7 @@ export function App() {
         </nav>
 
         <main className={s.main}>
-          {page === "home" && <HomePage go={go} />}
+          {page === "home" && <HomePage go={go} newAgent={() => setNewAgent({ initial: null })} />}
           {page === "knowledge" && (
             <KnowledgePage
               toasterId={toasterId}
@@ -189,12 +199,30 @@ export function App() {
             />
           )}
           {page === "files" && <FilesPage />}
-          {page === "settings" && <SettingsPage embedding={embedding} />}
-          {(page === "agents" || page === "tasks" || page === "approvals" || page === "usage") && (
+          {page === "settings" && <SettingsPage embedding={embedding} toasterId={toasterId} />}
+          {page === "agents" && !agentId && (
+            <AgentsPage openAgent={setAgentId} newAgent={(initial) => setNewAgent({ initial: initial ?? null })} />
+          )}
+          {page === "agents" && agentId && (
+            <AgentPage key={agentId} agentId={agentId} toasterId={toasterId} go={go} back={() => setAgentId(null)} />
+          )}
+          {page === "approvals" && <ApprovalsPage toasterId={toasterId} />}
+          {(page === "tasks" || page === "usage") && (
             <ComingSoon title={NAV.find((n) => n.id === page)!.label} icon={NAV.find((n) => n.id === page)!.icon} />
           )}
         </main>
       </div>
+      <NewAgentDialog
+        open={newAgent !== null}
+        initial={newAgent?.initial ?? null}
+        toasterId={toasterId}
+        onClose={() => setNewAgent(null)}
+        onCreated={(a) => {
+          setNewAgent(null);
+          setAgentId(a.id);
+          setPage("agents");
+        }}
+      />
       <Toaster toasterId={toasterId} position="bottom-end" />
     </div>
   );

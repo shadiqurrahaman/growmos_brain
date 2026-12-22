@@ -129,10 +129,30 @@ export class KnowledgeStore {
     return id;
   }
 
+  /** True when an agent's table (its slug) or any agent's current role card lists this table. */
+  private usedByAgent(name: string): boolean {
+    if (this.db.prepare("SELECT 1 FROM agents WHERE slug = ?").get(name)) return true;
+    const rows = this.db
+      .prepare("SELECT v.card FROM agents a JOIN agent_versions v ON v.agent_id = a.id AND v.version = a.version")
+      .all() as { card: string }[];
+    return rows.some((r) => (JSON.parse(r.card).knowledgeTables as string[] | undefined)?.includes(name));
+  }
+
+  /** Table ids for the given table names; unknown names are skipped. */
+  tableIdsByName(names: string[]): string[] {
+    const ids: string[] = [];
+    for (const name of names) {
+      const row = this.db.prepare("SELECT id FROM kb_tables WHERE name = ?").get(name) as { id: string } | undefined;
+      if (row) ids.push(row.id);
+    }
+    return ids;
+  }
+
   /** Only empty tables can be deleted, so knowledge is never lost by one click. */
   deleteTable(id: string) {
     const table = this.db.prepare("SELECT name FROM kb_tables WHERE id = ?").get(id) as { name: string } | undefined;
     if (!table) throw new UserError("That table no longer exists.");
+    if (this.usedByAgent(table.name)) throw new UserError("An agent uses this table. Remove it from the agent first.");
     const live = this.db.prepare("SELECT count(*) AS n FROM kb_entries WHERE table_id = ? AND deleted = 0").get(id) as {
       n: number;
     };
@@ -308,18 +328,21 @@ export class KnowledgeStore {
   /**
    * Finds entries by meaning (embeddings) and by words, and blends both.
    * Works with words alone while the embedding model is still loading.
+   * `tableIds` limits the search to those tables (agents only read their allowed tables); an empty list finds nothing.
    */
-  async search(query: string, limit = 10): Promise<SearchHit[]> {
+  async search(query: string, limit = 10, tableIds?: string[]): Promise<SearchHit[]> {
     const q = query.trim().slice(0, 300);
     if (!q) return [];
     const words = tokenize(q);
+    if (tableIds && tableIds.length === 0) return [];
+    const filter = tableIds ? ` AND e.table_id IN (${tableIds.map(() => "?").join(",")})` : "";
 
     const rows = this.db
       .prepare(
         `SELECT e.id, e.table_id, e.title, e.content, e.embedding, e.embedding_model, t.name AS table_name
-         FROM kb_entries e JOIN kb_tables t ON t.id = e.table_id WHERE e.deleted = 0`,
+         FROM kb_entries e JOIN kb_tables t ON t.id = e.table_id WHERE e.deleted = 0${filter}`,
       )
-      .all() as {
+      .all(...(tableIds ?? [])) as {
       id: string;
       table_id: string;
       title: string;

@@ -1,0 +1,127 @@
+import {
+  Badge,
+  Button,
+  makeStyles,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  Tab,
+  TabList,
+  Text,
+  tokens,
+} from "@fluentui/react-components";
+import { Archive20Regular, ChevronLeft20Regular, MoreHorizontal20Regular } from "@fluentui/react-icons";
+import type { Agent } from "@growmos/shared";
+import { useCallback, useEffect, useState } from "react";
+import type { PageId } from "../App";
+import { AgentAvatar, shortModel } from "../components/AgentAvatar";
+import { ChatTab } from "../components/ChatTab";
+import { HistoryTab } from "../components/HistoryTab";
+import { errorText, useNotify } from "../components/notify";
+import { RoleCardTab } from "../components/RoleCardTab";
+
+const useStyles = makeStyles({
+  page: { display: "flex", flexDirection: "column", gap: "14px" },
+  back: { alignSelf: "flex-start" },
+  head: { display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" },
+  grow: { flex: "1" },
+  chips: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },
+  tabs: { borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
+});
+
+type TabId = "chat" | "card" | "history";
+
+export function AgentPage({
+  agentId,
+  toasterId,
+  go,
+  back,
+}: {
+  agentId: string;
+  toasterId: string;
+  go: (p: PageId, table?: string) => void;
+  back: () => void;
+}) {
+  const s = useStyles();
+  const notify = useNotify(toasterId);
+  const [agent, setAgent] = useState<Agent | null>(null);
+  const [tab, setTab] = useState<TabId>("chat");
+  const [templateName, setTemplateName] = useState<string | null>(null);
+
+  useEffect(() => {
+    void window.growmos.agents.get(agentId).then(setAgent);
+  }, [agentId]);
+  useEffect(() => {
+    if (!agent?.template) return setTemplateName(null);
+    void window.growmos.agents.templates().then((l) => setTemplateName(l.find((t) => t.id === agent.template)?.name ?? null));
+  }, [agent?.template]);
+
+  const changed = useCallback((a: Agent) => setAgent(a), []);
+
+  async function archive() {
+    if (!agent || !window.confirm(`Archive "${agent.name}"?`)) return;
+    try {
+      await window.growmos.agents.setStatus(agent.id, "archived");
+      notify("Agent archived");
+      back();
+    } catch (err) {
+      notify(errorText(err), "error");
+    }
+  }
+
+  if (!agent) return null;
+
+  return (
+    <div className={s.page}>
+      <Button className={s.back} appearance="subtle" size="small" icon={<ChevronLeft20Regular />} onClick={back}>
+        Agents
+      </Button>
+      <div className={s.head}>
+        <AgentAvatar name={agent.name} size={44} />
+        <Text as="h1" size={600} weight="semibold">
+          {agent.name}
+        </Text>
+        <div className={s.chips}>
+          {templateName && (
+            <Badge appearance="tint" color="brand">
+              {templateName}
+            </Badge>
+          )}
+          <Badge appearance="outline" color="informative">
+            {shortModel(agent.card.model)}
+          </Badge>
+          <Badge appearance="outline" color="informative">
+            v{agent.version}
+          </Badge>
+        </div>
+        <span className={s.grow} />
+        <Menu>
+          <MenuTrigger disableButtonEnhancement>
+            <Button appearance="subtle" icon={<MoreHorizontal20Regular />} aria-label="More" />
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>
+              <MenuItem icon={<Archive20Regular />} onClick={() => void archive()}>
+                Archive
+              </MenuItem>
+            </MenuList>
+          </MenuPopover>
+        </Menu>
+      </div>
+
+      <TabList className={s.tabs} selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as TabId)}>
+        <Tab value="chat">Chat</Tab>
+        <Tab value="card">Role card</Tab>
+        <Tab value="history">History</Tab>
+      </TabList>
+
+      {tab === "chat" && (
+        <ChatTab agent={agent} toasterId={toasterId} openTable={(t) => go("knowledge", t)} onAgentChanged={changed} />
+      )}
+      {tab === "card" && <RoleCardTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
+      {tab === "history" && <HistoryTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
+    </div>
+  );
+}

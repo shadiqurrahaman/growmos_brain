@@ -13,25 +13,33 @@
     "dist": "electron-vite build && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "e2e": "node e2e/smoke.mjs e2e/screenshots"
+    "e2e": "node e2e/smoke.mjs e2e/screenshots && node e2e/agents-fake.mjs && node e2e/agents-ui.mjs e2e/screenshots"
   },
   "devDependencies": {
+    "@ai-sdk/anthropic": "^4.0.127",
+    "@ai-sdk/google": "^4.0.148",
+    "@ai-sdk/openai": "^4.0.143",
     "@fluentui/react-components": "^9.75.3",
     "@fluentui/react-icons": "^2.0.348",
     "@growmos/shared": "*",
+    "@openrouter/ai-sdk-provider": "^3.1.0",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "ai": "^7.1.17",
     "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

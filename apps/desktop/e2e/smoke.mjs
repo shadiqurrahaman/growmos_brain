@@ -16,7 +16,7 @@ const electronPath = require("electron");
 
 const app = await electron.launch({
   executablePath: electronPath,
-  args: [join(dirname(fileURLToPath(import.meta.url)), "../out/main/index.js")],
+  args: [join(dirname(fileURLToPath(import.meta.url)), "..", process.env.GROWMOS_E2E_OUT ?? "out", "main/index.js")],
   env: {
     ...process.env,
     GROWMOS_DATA_DIR: join(tmp, "data"),

@@ -1,10 +1,15 @@
-import { app, BrowserWindow, Menu, nativeImage, shell, Tray } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, net, safeStorage, shell, Tray } from "electron";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { AgentStore } from "./engine/agents";
+import { AiService } from "./engine/ai";
+import { ChatService } from "./engine/chat";
 import { openDb } from "./engine/db";
 import { EmbeddingService } from "./engine/embeddings";
 import { registerIpc } from "./engine/ipc";
 import { KnowledgeStore } from "./engine/knowledge";
+import { SecretStore } from "./engine/secrets";
+import { SuggestionService } from "./engine/suggestions";
 import { Updater } from "./updater";
 
 /**
@@ -17,6 +22,8 @@ const ICON = join(__dirname, "../../resources/icon.png");
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+let draining = false;
+let chatService: ChatService | null = null;
 
 // Automated tests run with their own data folder, so they never touch (or lock out) the real app.
 if (process.env.GROWMOS_DATA_DIR) app.setPath("userData", process.env.GROWMOS_DATA_DIR);
@@ -46,10 +53,27 @@ function start() {
   store.setEmbedder(embeddings);
   store.onEntriesChanged = () => embeddings.kick();
 
+  // The AI key is encrypted with Windows (safeStorage) and kept in the data folder. GROWMOS_FAKE_AI=1 uses a test AI.
+  const secrets = new SecretStore(join(dataFolder, "secrets"), safeStorage);
+  const ai = new AiService(db, secrets, {
+    fake: process.env.GROWMOS_FAKE_AI === "1",
+    // Chromium's network stack, so the Windows/company proxy settings are honoured.
+    fetch: ((input, init) => net.fetch(input as string, init as RequestInit)) as typeof fetch,
+  });
+  void ai.ensureDefaultModel();
+  const agents = new AgentStore(db, store);
+  chatService = new ChatService(db, store, agents, ai);
+  const chats = chatService;
+  const suggestions = new SuggestionService(db, agents, chats, ai);
+
   const updater = new Updater(() => (quitting = true));
 
   registerIpc({
     store,
+    agents,
+    chats,
+    suggestions,
+    ai,
     embeddings,
     info: { version: app.getVersion(), dataFolder, filesFolder },
     updater,
@@ -134,6 +158,14 @@ function createTray() {
   tray.on("click", showWindow);
 }
 
-app.on("before-quit", () => (quitting = true));
+app.on("before-quit", (e) => {
+  quitting = true;
+  // Save the partial text of answers still being written before the app really quits.
+  if (!draining && chatService?.hasRunning()) {
+    e.preventDefault();
+    draining = true;
+    void chatService.stopAll().finally(() => app.quit());
+  }
+});
 // Keep running in the tray when the window is closed.
 app.on("window-all-closed", () => {});

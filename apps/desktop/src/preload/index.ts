@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { EmbeddingStatus, GrowmosApi, UpdateStatus } from "@growmos/shared";
+import type { ChatEvent, EmbeddingStatus, GrowmosApi, UpdateStatus } from "@growmos/shared";
 
 /** The only door from the screens to the engine. The screens get no Node.js access. */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -24,6 +24,45 @@ const api: GrowmosApi = {
     history: (id) => call("kb:history", id),
     restore: (id, version) => call("kb:restore", id, version),
     search: (query, limit) => call("kb:search", query, limit),
+  },
+  agents: {
+    list: (opts) => call("agents:list", opts),
+    get: (id) => call("agents:get", id),
+    create: (input) => call("agents:create", input),
+    update: (input) => call("agents:update", input),
+    versions: (id) => call("agents:versions", id),
+    rollback: (id, version) => call("agents:rollback", id, version),
+    setStatus: (id, status) => call("agents:setStatus", id, status),
+    templates: () => call("agents:templates"),
+    draftFromDescription: (description) => call("agents:draftFromDescription", description),
+  },
+  chats: {
+    list: (agentId) => call("chats:list", agentId),
+    create: (agentId, title) => call("chats:create", agentId, title),
+    messages: (chatId) => call("chats:messages", chatId),
+    send: (input) => call("chats:send", input),
+    stop: (chatId) => call("chats:stop", chatId),
+    onEvent: (listener) => {
+      const handler = (_e: unknown, event: ChatEvent) => listener(event);
+      ipcRenderer.on("chats:event", handler);
+      return () => ipcRenderer.removeListener("chats:event", handler);
+    },
+  },
+  suggestions: {
+    list: (opts) => call("suggestions:list", opts),
+    submitFeedback: (input) => call("suggestions:submitFeedback", input),
+    approve: (id) => call("suggestions:approve", id),
+    reject: (id) => call("suggestions:reject", id),
+  },
+  ai: {
+    status: () => call("ai:status"),
+    setKey: (key, provider) => call("ai:setKey", key, provider),
+    clearKey: (provider) => call("ai:clearKey", provider),
+    testConnection: (provider) => call("ai:testConnection", provider),
+    setDefaultModel: (modelId) => call("ai:setDefaultModel", modelId),
+    listModels: (opts) => call("ai:listModels", opts),
+    recommendedModels: (opts) => call("ai:recommendedModels", opts),
+    modelChoices: (opts) => call("ai:modelChoices", opts),
   },
   embeddings: {
     status: () => call("embeddings:status"),

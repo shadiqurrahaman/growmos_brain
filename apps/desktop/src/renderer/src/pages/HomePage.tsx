@@ -1,6 +1,6 @@
 import { makeStyles, Text, tokens } from "@fluentui/react-components";
 import { CheckmarkCircle20Filled, ChevronRight20Regular, Circle20Regular } from "@fluentui/react-icons";
-import type { KbTable } from "@growmos/shared";
+import type { AiStatus, KbTable } from "@growmos/shared";
 import { useEffect, useState } from "react";
 import type { PageId } from "../App";
 
@@ -42,12 +42,29 @@ const useStyles = makeStyles({
   grow: { flex: "1" },
 });
 
-export function HomePage({ go }: { go: (p: PageId, table?: string) => void }) {
+export function HomePage({ go, newAgent }: { go: (p: PageId, table?: string) => void; newAgent: () => void }) {
   const s = useStyles();
   const [tables, setTables] = useState<KbTable[]>([]);
+  const [ai, setAi] = useState<AiStatus | null>(null);
+  const [agents, setAgents] = useState<number | null>(null);
+  const [waiting, setWaiting] = useState<number | null>(null);
 
   useEffect(() => {
-    void window.growmos.kb.listTables().then(setTables);
+    void Promise.all([
+      window.growmos.kb.listTables(),
+      window.growmos.ai.status(),
+      window.growmos.agents.list().then(async (list) => {
+        const per = await Promise.all(
+          list.map((a) => window.growmos.suggestions.list({ agentId: a.id, status: "pending" })),
+        );
+        return { count: list.length, waiting: per.reduce((n, p) => n + p.length, 0) };
+      }),
+    ]).then(([t, a, ag]) => {
+      setTables(t);
+      setAi(a);
+      setAgents(ag.count);
+      setWaiting(ag.waiting);
+    });
   }, []);
 
   const entries = tables.reduce((n, t) => n + t.entryCount, 0);
@@ -56,8 +73,11 @@ export function HomePage({ go }: { go: (p: PageId, table?: string) => void }) {
     { label: "Add your profile", done: filled("profile"), page: "knowledge" as PageId, table: "profile" },
     { label: "Add your tone of voice", done: filled("tones"), page: "knowledge" as PageId, table: "tones" },
     { label: "Add your offers", done: filled("offers"), page: "knowledge" as PageId, table: "offers" },
-    { label: "Create your first agent", done: false, page: null, table: undefined },
+    { label: "Add AI key", done: ai?.hasKey ?? false, page: "settings" as PageId, table: undefined },
+    { label: "Create your first agent", done: (agents ?? 0) > 0, page: "agents" as PageId, table: undefined, create: true },
   ];
+
+  if (agents === null || waiting === null || !ai) return null;
 
   return (
     <div className={s.page}>
@@ -68,8 +88,8 @@ export function HomePage({ go }: { go: (p: PageId, table?: string) => void }) {
       <div className={s.tiles}>
         <Tile label="Knowledge entries" value={String(entries)} />
         <Tile label="Knowledge tables" value={String(tables.length)} />
-        <Tile label="Agents" value="—" />
-        <Tile label="Waiting for you" value="—" />
+        <Tile label="Agents" value={String(agents)} />
+        <Tile label="Waiting for you" value={String(waiting)} />
       </div>
 
       <section className={s.card}>
@@ -79,10 +99,10 @@ export function HomePage({ go }: { go: (p: PageId, table?: string) => void }) {
           </Text>
         </div>
         {steps.map((st) => (
-          <button key={st.label} className={s.step} disabled={!st.page} onClick={() => st.page && go(st.page, st.table)}>
+          <button key={st.label} className={s.step} disabled={!st.page} onClick={() => (st.create ? newAgent() : st.page && go(st.page, st.table))}>
             {st.done ? <CheckmarkCircle20Filled color="#107c10" /> : <Circle20Regular />}
             <span className={s.grow}>{st.label}</span>
-            {st.page ? <ChevronRight20Regular /> : <Text size={200}>Soon</Text>}
+            <ChevronRight20Regular />
           </button>
         ))}
       </section>
