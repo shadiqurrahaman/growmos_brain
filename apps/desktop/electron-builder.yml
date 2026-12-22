@@ -39,4 +39,4 @@ publish:
   provider: github
   owner: shadiqurrahaman
   repo: growmos_brain
-  releaseType: prerelease
+  releaseType: release

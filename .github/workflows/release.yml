@@ -1,12 +1,11 @@
 name: Release
 
-# Every push to these branches builds the Windows installer and publishes it
-# as a GitHub pre-release. Installed apps pick it up through electron-updater.
+# Only a push to main builds the Windows installer and publishes it as a GitHub release.
+# Work in progress lives on pre-prod, which publishes nothing. Installed apps update through electron-updater.
 on:
   push:
     branches:
       - main
-      - feature/installer-auto-update
 
 permissions:
   contents: write
@@ -44,9 +43,9 @@ jobs:
 
       # Create the release first, on this exact commit. electron-builder uploads several files
       # in parallel and each would otherwise try to create the release (race -> 422, files missing).
-      - name: Create pre-release v0.1.${{ github.run_number }}
+      - name: Create release v0.1.${{ github.run_number }}
         shell: bash
-        run: gh release create "v0.1.${{ github.run_number }}" --target "${{ github.sha }}" --prerelease --title "0.1.${{ github.run_number }}" --notes "Test build from ${{ github.ref_name }} (${{ github.sha }})"
+        run: gh release create "v0.1.${{ github.run_number }}" --target "${{ github.sha }}" --title "0.1.${{ github.run_number }}" --notes "Build from ${{ github.ref_name }} (${{ github.sha }})"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

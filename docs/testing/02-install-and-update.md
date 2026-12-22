@@ -20,8 +20,8 @@ Tick each box as you go. If something looks different from what's written here, 
 
 3. Open this link in your browser (Edge or Chrome): https://github.com/shadiqurrahaman/growmos_brain/releases
    - [ ] A page opens with a list of versions.
-4. Look at the **top** of the list. That is the newest version. It has a label **Pre-release**.
-   - [ ] The top one is labelled **Pre-release**.
+4. Look at the **top** of the list. That is the newest version.
+   - [ ] The top one is marked **Latest**.
 5. In that top version, scroll down to **Assets** and click it if it is closed.
    - [ ] You see a file called **`GrowMos-Setup-<version>.exe`**, for example `GrowMos-Setup-0.1.1.exe`.
    - [ ] You can ignore the other files there (**.blockmap**, **latest.yml**, **Source code**). GrowMos uses them for updates.
