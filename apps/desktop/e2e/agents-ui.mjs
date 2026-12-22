@@ -135,7 +135,7 @@ try {
     await page.getByRole("button", { name: /Content writer/ }).first().waitFor();
     await shot("29-agents-list");
     await nav("Home");
-    await page.getByText("Create your first agent").waitFor();
+    await page.getByRole("button", { name: /^Agents 1$/ }).waitFor();
     await shot("30-home");
   });
   console.log("\nAll steps passed. Screenshots:", shots);

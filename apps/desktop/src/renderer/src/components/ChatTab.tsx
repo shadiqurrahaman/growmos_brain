@@ -27,6 +27,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { errorText, useNotify } from "./notify";
 import { SafeMarkdown } from "./Markdown";
 import { SuggestionCard } from "./SuggestionCard";
+import { pingWaiting } from "./waiting";
 
 const useStyles = makeStyles({
   wrap: {
@@ -414,6 +415,7 @@ function FeedbackButton({
       notify("Suggestion ready");
       setFeedback("");
       setOpen(false);
+      pingWaiting();
       await onSent();
     } catch (err) {
       notify(errorText(err), "error");

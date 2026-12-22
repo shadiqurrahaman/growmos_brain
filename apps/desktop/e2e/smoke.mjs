@@ -37,11 +37,12 @@ const shot = (name) => page.screenshot({ path: join(shots, `${name}.png`) });
 try {
   await step("home opens with starter tables", async () => {
     await page.getByRole("heading", { name: "Home" }).waitFor();
-    await page.getByText("Knowledge tables").waitFor();
+    await page.getByRole("button", { name: "Setup 0/5" }).waitFor();
     await shot("01-home");
   });
 
   await step("'Add your profile' opens the empty profile table", async () => {
+    await page.getByRole("button", { name: "Setup 0/5" }).click();
     await page.getByRole("button", { name: "Add your profile" }).click();
     await page.getByRole("heading", { name: "profile" }).waitFor();
     await page.getByText("No entries yet").waitFor();
@@ -104,7 +105,7 @@ try {
 
   await step("home shows the profile step as done", async () => {
     await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Home" }).click();
-    await page.getByText("Knowledge entries").waitFor();
+    await page.getByRole("button", { name: "Setup 2/5" }).waitFor();
     await shot("06-home-after");
   });
 

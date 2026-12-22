@@ -1,4 +1,4 @@
-import { Button, makeStyles, mergeClasses, SearchBox, Toaster, Tooltip, tokens, useId } from "@fluentui/react-components";
+import { Button, CounterBadge, makeStyles, mergeClasses, SearchBox, Toaster, Tooltip, tokens, useId } from "@fluentui/react-components";
 import {
   Bot24Regular,
   CheckmarkCircle24Regular,
@@ -10,7 +10,7 @@ import {
   TaskListLtr24Regular,
 } from "@fluentui/react-icons";
 import type { EmbeddingStatus, UpdateStatus } from "@growmos/shared";
-import { useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useNotify } from "./components/notify";
 import { NewAgentDialog } from "./components/NewAgentDialog";
@@ -18,6 +18,8 @@ import { AgentPage } from "./pages/AgentPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { ComingSoon } from "./pages/ComingSoon";
+import { TasksPage } from "./pages/TasksPage";
+import { WAITING_CHANGED } from "./components/waiting";
 import { FilesPage } from "./pages/FilesPage";
 import { HomePage } from "./pages/HomePage";
 import { KnowledgePage } from "./pages/KnowledgePage";
@@ -101,6 +103,7 @@ const useStyles = makeStyles({
     fontWeight: 600,
     ":hover": { background: "#ebf3fc" },
   },
+  navGrow: { flex: "1" },
   main: { flex: "1", minWidth: 0, overflowY: "auto", padding: "20px 28px 32px" },
 });
 
@@ -114,6 +117,16 @@ export function App() {
     setPage(p);
   };
   const [agentId, setAgentId] = useState<string | null>(null);
+  // Tasks page: which filter chip to start on, and an optional agent to limit it to.
+  const [taskFilter, setTaskFilter] = useState("all");
+  const [taskAgent, setTaskAgent] = useState<string | null>(null);
+  const goTasks = (filter: string, forAgent?: string) => {
+    setTaskFilter(filter);
+    setTaskAgent(forAgent ?? null);
+    setPage("tasks");
+  };
+  // Nav badges: how many things wait for the owner, and how many tasks are running.
+  const [badges, setBadges] = useState({ waiting: 0, working: 0 });
   // The New agent dialog: closed, or open (optionally on a template tile / "describe").
   const [newAgent, setNewAgent] = useState<{ initial: string | null } | null>(null);
   const [query, setQuery] = useState("");
@@ -142,6 +155,28 @@ export function App() {
     void window.growmos.updates.status().then(setUpdate).catch(() => {});
     return window.growmos.updates.onStatus(setUpdate);
   }, []);
+
+  const loadBadges = useCallback(() => {
+    void Promise.all([window.growmos.tasks.waitingCount(), window.growmos.tasks.list({ status: ["queued", "working"] })])
+      .then(([w, active]) => setBadges({ waiting: w.total, working: active.length }))
+      .catch((err: unknown) => console.error("Could not read task counts:", err));
+  }, []);
+  useEffect(() => {
+    loadBadges();
+    const off = window.growmos.tasks.onEvent((e) => {
+      setBadges((b) => ({ ...b, waiting: e.waiting }));
+      // The running count needs a fresh read; suggestions do not push, so those ping WAITING_CHANGED.
+      void window.growmos.tasks
+        .list({ status: ["queued", "working"] })
+        .then((active) => setBadges((b) => ({ ...b, working: active.length })))
+        .catch(() => {});
+    });
+    window.addEventListener(WAITING_CHANGED, loadBadges);
+    return () => {
+      off();
+      window.removeEventListener(WAITING_CHANGED, loadBadges);
+    };
+  }, [loadBadges]);
 
   const searchStatus = describeSearch(embedding);
 
@@ -193,17 +228,30 @@ export function App() {
               onClick={() => {
                 setPage(item.id);
                 if (item.id === "agents") setAgentId(null);
+                if (item.id === "tasks") goTasks("all");
               }}
             >
               {item.icon}
               {item.label}
+              {item.id === "approvals" && badges.waiting > 0 && (
+                <>
+                  <span className={s.navGrow} />
+                  <CounterBadge count={badges.waiting} color="danger" size="small" aria-label={`${badges.waiting} waiting`} />
+                </>
+              )}
+              {item.id === "tasks" && badges.working > 0 && (
+                <>
+                  <span className={s.navGrow} />
+                  <CounterBadge count={badges.working} color="brand" size="small" aria-label={`${badges.working} working`} />
+                </>
+              )}
             </button>
           ))}
         </nav>
 
         <main className={s.main}>
           <ErrorBoundary key={`${page}:${agentId ?? ""}`}>
-          {page === "home" && <HomePage toasterId={toasterId} go={go} newAgent={() => setNewAgent({ initial: null })} />}
+          {page === "home" && <HomePage toasterId={toasterId} go={go} goTasks={goTasks} newAgent={() => setNewAgent({ initial: null })} />}
           {page === "knowledge" && (
             <KnowledgePage
               toasterId={toasterId}
@@ -219,10 +267,19 @@ export function App() {
             <AgentsPage openAgent={setAgentId} newAgent={(initial) => setNewAgent({ initial: initial ?? null })} />
           )}
           {page === "agents" && agentId && (
-            <AgentPage key={agentId} agentId={agentId} toasterId={toasterId} go={go} back={() => setAgentId(null)} />
+            <AgentPage key={agentId} agentId={agentId} toasterId={toasterId} go={go} goTasks={goTasks} back={() => setAgentId(null)} />
           )}
           {page === "approvals" && <ApprovalsPage toasterId={toasterId} />}
-          {(page === "tasks" || page === "usage") && (
+          {page === "tasks" && (
+            <TasksPage
+              key={`${taskFilter}:${taskAgent ?? ""}`}
+              toasterId={toasterId}
+              initialFilter={taskFilter}
+              agentId={taskAgent}
+              clearAgent={() => setTaskAgent(null)}
+            />
+          )}
+          {page === "usage" && (
             <ComingSoon title={NAV.find((n) => n.id === page)!.label} icon={NAV.find((n) => n.id === page)!.icon} />
           )}
           </ErrorBoundary>

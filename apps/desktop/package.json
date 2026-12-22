@@ -13,7 +13,7 @@
     "dist": "electron-vite build && electron-builder --win --publish never",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "e2e": "node e2e/smoke.mjs e2e/screenshots && node e2e/agents-fake.mjs && node e2e/agents-ui.mjs e2e/screenshots"
+    "e2e": "node e2e/smoke.mjs e2e/screenshots && node e2e/agents-fake.mjs && node e2e/master-fake.mjs && node e2e/agents-ui.mjs e2e/screenshots && node e2e/master-ui.mjs e2e/screenshots"
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "^4.0.127",

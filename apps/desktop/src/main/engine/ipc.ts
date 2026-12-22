@@ -6,7 +6,9 @@ import type { AiService } from "./ai";
 import type { ChatService } from "./chat";
 import type { EmbeddingService } from "./embeddings";
 import { UserError, type KnowledgeStore } from "./knowledge";
+import type { MasterService } from "./master";
 import type { SuggestionService } from "./suggestions";
+import type { TaskService } from "./tasks";
 
 /**
  * Connects the screens to the engine. Each handler returns { ok, value } or { ok: false, error },
@@ -17,13 +19,15 @@ export function registerIpc(opts: {
   agents: AgentStore;
   chats: ChatService;
   suggestions: SuggestionService;
+  master: MasterService;
+  tasks: TaskService;
   ai: AiService;
   embeddings: EmbeddingService;
   info: AppInfo;
   updater: Updater;
   getWindow: () => BrowserWindow | null;
 }) {
-  const { store, embeddings, info, agents, chats, suggestions, ai } = opts;
+  const { store, embeddings, info, agents, chats, suggestions, ai, master, tasks } = opts;
 
   const handle = (channel: string, fn: (...args: any[]) => unknown) => {
     ipcMain.handle(channel, async (_event, ...args) => {
@@ -76,6 +80,25 @@ export function registerIpc(opts: {
   handle("suggestions:submitFeedback", (input) => suggestions.submitFeedback(input));
   handle("suggestions:approve", (id) => suggestions.approve(id));
   handle("suggestions:reject", (id) => suggestions.reject(id));
+
+  handle("master:info", () => master.info());
+
+  handle("plans:get", (id) => tasks.getPlan(id));
+  handle("plans:list", (opts) => tasks.listPlans(opts));
+  handle("plans:update", (input) => tasks.updatePlan(input));
+  handle("plans:approve", (id) => tasks.approvePlan(id));
+  handle("plans:reject", (id) => tasks.rejectPlan(id));
+
+  handle("tasks:list", (opts) => tasks.list(opts));
+  handle("tasks:get", (id) => tasks.get(id));
+  handle("tasks:accept", (id) => tasks.accept(id));
+  handle("tasks:sendBack", (id, feedback) => tasks.sendBack(id, feedback));
+  handle("tasks:retry", (id) => tasks.retry(id));
+  handle("tasks:cancel", (id) => tasks.cancel(id));
+  handle("tasks:assign", (id, agentId) => tasks.assign(id, agentId));
+  handle("tasks:createSuggestedAgent", (id) => tasks.createSuggestedAgent(id));
+  handle("tasks:waitingCount", () => tasks.waitingCount());
+  tasks.onEvent = (event) => opts.getWindow()?.webContents.send("tasks:event", event);
 
   // The key only goes in (setKey); it is never returned to the screens.
   handle("ai:status", () => {

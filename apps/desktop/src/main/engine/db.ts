@@ -28,7 +28,7 @@ export function tx<T>(db: Db, fn: () => T): T {
   }
 }
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   // 1: knowledge base
   `
   CREATE TABLE kb_tables (
@@ -144,9 +144,75 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX suggestions_agent_idx ON suggestions (agent_id, status, created_at DESC);
   `,
+  // 3: master agent, plans, tasks, results, update log
+  `
+  ALTER TABLE agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent';
+  ALTER TABLE messages ADD COLUMN plan_id TEXT;
+
+  CREATE TABLE plans (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+  );
+  CREATE INDEX plans_status_idx ON plans (status, created_at DESC);
+
+  CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    brief TEXT NOT NULL,
+    agent_id TEXT,
+    suggested_agent TEXT,
+    due_date TEXT,
+    status TEXT NOT NULL CHECK (status IN ('draft', 'queued', 'working', 'review', 'done', 'needs_agent', 'failed', 'cancelled')),
+    error TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    feedback TEXT,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX tasks_status_idx ON tasks (status, created_at);
+  CREATE INDEX tasks_agent_idx ON tasks (agent_id, status);
+  CREATE INDEX tasks_plan_idx ON tasks (plan_id, position);
+
+  CREATE TABLE task_results (
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    model TEXT,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    feedback TEXT,
+    complete INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (task_id, version)
+  );
+
+  CREATE TABLE task_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX task_events_task_idx ON task_events (task_id, id);
+  CREATE INDEX task_events_recent_idx ON task_events (id DESC);
+  `,
+  // 4: one master agent only; its slug can never collide with an owner agent's table name
+  `
+  UPDATE agents SET slug = '_master' WHERE kind = 'master';
+  CREATE UNIQUE INDEX agents_one_master ON agents (kind) WHERE kind = 'master';
+  `,
 ];
 
-function migrate(db: Db) {
+export function migrate(db: Db) {
   db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
   const row = db.prepare("SELECT version FROM schema_version").get() as { version: number } | undefined;
   let current = row?.version ?? 0;

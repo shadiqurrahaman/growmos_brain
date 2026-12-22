@@ -15,7 +15,7 @@ export function buildSystemPrompt(name: string, card: RoleCard, knowledge: Promp
     ? knowledge
         .map((k) => {
           const title = k.title.replace(/\s+/g, " ").trim();
-          const body = k.content.slice(0, MAX_ENTRY_CHARS).replace(/<\/?knowledge>/gi, "");
+          const body = k.content.slice(0, MAX_ENTRY_CHARS).replace(/<\s*\/?\s*(team-record|knowledge|previous-result)\b[^>]*>/gi, "");
           return `### [${k.tableName}] ${title}\n${body}`;
         })
         .join("\n\n")

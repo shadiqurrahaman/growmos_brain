@@ -12,7 +12,7 @@ import {
   Text,
   tokens,
 } from "@fluentui/react-components";
-import { Archive20Regular, ChevronLeft20Regular, MoreHorizontal20Regular } from "@fluentui/react-icons";
+import { Archive20Regular, ChevronLeft20Regular, MoreHorizontal20Regular, TaskListLtr20Regular } from "@fluentui/react-icons";
 import type { Agent } from "@growmos/shared";
 import { useCallback, useEffect, useState } from "react";
 import type { PageId } from "../App";
@@ -38,11 +38,13 @@ export function AgentPage({
   agentId,
   toasterId,
   go,
+  goTasks,
   back,
 }: {
   agentId: string;
   toasterId: string;
   go: (p: PageId, table?: string) => void;
+  goTasks: (filter: string, agentId?: string) => void;
   back: () => void;
 }) {
   const s = useStyles();
@@ -50,6 +52,7 @@ export function AgentPage({
   const [agent, setAgent] = useState<Agent | null>(null);
   const [tab, setTab] = useState<TabId>("chat");
   const [missing, setMissing] = useState(false);
+  const [taskCount, setTaskCount] = useState(0);
   const [templateName, setTemplateName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -57,6 +60,12 @@ export function AgentPage({
       .get(agentId)
       .then((a) => (a ? setAgent(a) : setMissing(true)))
       .catch((err: unknown) => notify(errorText(err), "error"));
+  }, [agentId]);
+  useEffect(() => {
+    window.growmos.tasks
+      .list({ agentId })
+      .then((l) => setTaskCount(l.length))
+      .catch(() => {});
   }, [agentId]);
   useEffect(() => {
     if (!agent?.template) return setTemplateName(null);
@@ -113,6 +122,11 @@ export function AgentPage({
           <Badge appearance="outline" color="informative">
             v{agent.version}
           </Badge>
+          {taskCount > 0 && (
+            <Button size="small" shape="circular" icon={<TaskListLtr20Regular />} onClick={() => goTasks("all", agent.id)}>
+              {`${taskCount} ${taskCount === 1 ? "task" : "tasks"}`}
+            </Button>
+          )}
         </div>
         <span className={s.grow} />
         <Menu>

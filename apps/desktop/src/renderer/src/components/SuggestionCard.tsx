@@ -10,6 +10,7 @@ import type { Agent, RoleCard, Suggestion } from "@growmos/shared";
 import { useEffect, useState } from "react";
 import { timeAgo } from "../time";
 import { errorText, useNotify } from "./notify";
+import { pingWaiting } from "./waiting";
 
 const useStyles = makeStyles({
   card: {
@@ -117,6 +118,7 @@ export function SuggestionCard({
       onResolved(null);
     } finally {
       setBusy(null);
+      pingWaiting();
     }
   }
 
@@ -130,6 +132,7 @@ export function SuggestionCard({
       notify(errorText(err), "error");
     } finally {
       setBusy(null);
+      pingWaiting();
     }
   }
 

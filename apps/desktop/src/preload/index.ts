@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatEvent, EmbeddingStatus, GrowmosApi, UpdateStatus } from "@growmos/shared";
+import type { ChatEvent, EmbeddingStatus, GrowmosApi, TasksEvent, UpdateStatus } from "@growmos/shared";
 
 /** The only door from the screens to the engine. The screens get no Node.js access. */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -53,6 +53,32 @@ const api: GrowmosApi = {
     submitFeedback: (input) => call("suggestions:submitFeedback", input),
     approve: (id) => call("suggestions:approve", id),
     reject: (id) => call("suggestions:reject", id),
+  },
+  master: {
+    info: () => call("master:info"),
+  },
+  plans: {
+    get: (id) => call("plans:get", id),
+    list: (opts) => call("plans:list", opts),
+    update: (input) => call("plans:update", input),
+    approve: (id) => call("plans:approve", id),
+    reject: (id) => call("plans:reject", id),
+  },
+  tasks: {
+    list: (opts) => call("tasks:list", opts),
+    get: (id) => call("tasks:get", id),
+    accept: (id) => call("tasks:accept", id),
+    sendBack: (id, feedback) => call("tasks:sendBack", id, feedback),
+    retry: (id) => call("tasks:retry", id),
+    cancel: (id) => call("tasks:cancel", id),
+    assign: (id, agentId) => call("tasks:assign", id, agentId),
+    createSuggestedAgent: (id) => call("tasks:createSuggestedAgent", id),
+    waitingCount: () => call("tasks:waitingCount"),
+    onEvent: (listener) => {
+      const handler = (_e: unknown, event: TasksEvent) => listener(event);
+      ipcRenderer.on("tasks:event", handler);
+      return () => ipcRenderer.removeListener("tasks:event", handler);
+    },
   },
   ai: {
     status: () => call("ai:status"),

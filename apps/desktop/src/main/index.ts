@@ -8,8 +8,10 @@ import { openDb } from "./engine/db";
 import { EmbeddingService } from "./engine/embeddings";
 import { registerIpc } from "./engine/ipc";
 import { KnowledgeStore } from "./engine/knowledge";
+import { MasterService } from "./engine/master";
 import { SecretStore } from "./engine/secrets";
 import { SuggestionService } from "./engine/suggestions";
+import { TaskService } from "./engine/tasks";
 import electronUpdater from "electron-updater";
 import { Updater } from "./updater";
 
@@ -25,6 +27,7 @@ let tray: Tray | null = null;
 let quitting = false;
 let draining = false;
 let chatService: ChatService | null = null;
+let taskService: TaskService | null = null;
 
 // Automated tests run with their own data folder, so they never touch (or lock out) the real app.
 if (process.env.GROWMOS_DATA_DIR) app.setPath("userData", process.env.GROWMOS_DATA_DIR);
@@ -76,6 +79,9 @@ async function start() {
   chatService = new ChatService(db, store, agents, ai);
   const chats = chatService;
   const suggestions = new SuggestionService(db, agents, chats, ai);
+  taskService = new TaskService(db, agents, store, ai);
+  const tasks = taskService;
+  const master = new MasterService(db, agents, store, ai, tasks, chats);
 
   const updater = new Updater(() => (quitting = true), {
     isPackaged: app.isPackaged,
@@ -87,6 +93,8 @@ async function start() {
     agents,
     chats,
     suggestions,
+    master,
+    tasks,
     ai,
     embeddings,
     info: { version: app.getVersion(), dataFolder, filesFolder },
@@ -94,6 +102,7 @@ async function start() {
     getWindow: () => win,
   });
 
+  tasks.start(); // agents pick up approved tasks (and unfinished ones from last time)
   updater.start(); // checks for updates when installed (does nothing in dev)
 
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, args: ["--hidden"] });
@@ -177,10 +186,10 @@ function createTray() {
 app.on("before-quit", (e) => {
   quitting = true;
   // Save the partial text of answers still being written before the app really quits.
-  if (!draining && chatService?.hasRunning()) {
+  if (!draining && (chatService?.hasRunning() || taskService?.hasRunning())) {
     e.preventDefault();
     draining = true;
-    void chatService.stopAll().finally(() => app.quit());
+    void Promise.allSettled([chatService?.stopAll(), taskService?.stopAll()]).finally(() => app.quit());
   }
 });
 // Keep running in the tray when the window is closed.

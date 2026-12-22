@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { streamText, type ModelMessage } from "ai";
+import { streamText, type ModelMessage, type ToolSet } from "ai";
 import type { Chat, ChatEvent, ChatMessage, ChatSource, MessageStatus, SendResult } from "@growmos/shared";
 import type { AgentStore } from "./agents";
 import { providerOf, toUserError, type AiService } from "./ai";
@@ -26,6 +26,7 @@ type MessageRow = {
   sources: string;
   status: MessageStatus;
   error: string | null;
+  plan_id: string | null;
   created_at: string;
 };
 
@@ -41,8 +42,18 @@ export function toMessage(r: MessageRow): ChatMessage {
     sources: JSON.parse(r.sources) as ChatSource[],
     status: r.status,
     error: r.error,
+    planId: r.plan_id ?? null,
     createdAt: r.created_at,
   };
+}
+
+export type MasterToolCall = { toolName: string; input: unknown; invalid: boolean };
+
+/** What makes the master agent's chat different: its own prompt (team record), a planning tool, and plan handling. */
+export interface MasterHooks {
+  prepare(a: { text: string; history: ModelMessage[] }): Promise<{ instructions: string; sources: ChatSource[]; tools: ToolSet }>;
+  /** Handles the tool calls of a finished turn. May return a plan id and replacement text for an empty answer. */
+  finish(a: { chatId: string; messageId: string; content: string; toolCalls: MasterToolCall[] }): { planId: string | null; content: string };
 }
 
 /** Chats with agents: stored messages, grounded prompts, streamed answers, stop. */
@@ -52,6 +63,8 @@ export class ChatService {
   private running = new Map<string, AbortController>();
   private finishing = new Map<string, Promise<void>>();
   private seq = 0;
+  /** Set by the master service; used for chats of the built-in master agent. */
+  master: MasterHooks | null = null;
 
   constructor(
     private db: Db,
@@ -160,25 +173,38 @@ export class ChatService {
     let tokensIn = 0;
     let tokensOut = 0;
     let streamError: unknown = null;
+    let planId: string | null = null;
     let lastSave = Date.now();
     try {
       const agent = this.agents.require(a.agentId);
-      // Only the agent's allowed knowledge tables are searched.
-      const tableIds = this.store.tableIdsByName(agent.card.knowledgeTables);
-      // Search with the previous owner message too, so "make it shorter" still finds the right knowledge.
-      const previous = [...a.history].reverse().find((m) => m.role === "user");
-      const query = typeof previous?.content === "string" ? `${a.text}\n${previous.content}` : a.text;
-      const hits = await this.store.search(query, KNOWLEDGE_HITS, tableIds);
-      const knowledge: PromptKnowledge[] = [];
-      for (const hit of hits) {
-        const entry = this.store.getEntry(hit.entryId);
-        if (entry) knowledge.push({ tableName: hit.tableName, title: entry.title, content: entry.content });
+      let instructions: string;
+      let tools: ToolSet | undefined;
+      if (agent.kind === "master" && this.master) {
+        // The master reads every knowledge table and the team record; it can propose a plan.
+        const prep = await this.master.prepare({ text: a.text, history: a.history });
+        instructions = prep.instructions;
+        sources = prep.sources;
+        tools = prep.tools;
+      } else {
+        // Only the agent's allowed knowledge tables are searched.
+        const tableIds = this.store.tableIdsByName(agent.card.knowledgeTables);
+        // Search with the previous owner message too, so "make it shorter" still finds the right knowledge.
+        const previous = [...a.history].reverse().find((m) => m.role === "user");
+        const query = typeof previous?.content === "string" ? `${a.text}\n${previous.content}` : a.text;
+        const hits = await this.store.search(query, KNOWLEDGE_HITS, tableIds);
+        const knowledge: PromptKnowledge[] = [];
+        for (const hit of hits) {
+          const entry = this.store.getEntry(hit.entryId);
+          if (entry) knowledge.push({ tableName: hit.tableName, title: entry.title, content: entry.content });
+        }
+        sources = hits.map((h) => ({ entryId: h.entryId, tableName: h.tableName, title: h.title }));
+        instructions = buildSystemPrompt(agent.name, agent.card, knowledge);
       }
-      sources = hits.map((h) => ({ entryId: h.entryId, tableName: h.tableName, title: h.title }));
 
       const result = streamText({
         model: a.model,
-        instructions: buildSystemPrompt(agent.name, agent.card, knowledge),
+        instructions,
+        ...(tools ? { tools } : {}),
         messages: [...a.history, { role: "user", content: a.text }],
         abortSignal: a.signal,
         maxRetries: 1,
@@ -205,6 +231,16 @@ export class ChatService {
         }
         this.onEvent({ type: "delta", chatId: a.chatId, messageId: a.assistantId, text: delta });
       }
+      if (tools && this.master && !a.signal.aborted && !streamError) {
+        const calls = (await result.toolCalls).map((c) => ({
+          toolName: String(c.toolName),
+          input: (c as { input?: unknown }).input,
+          invalid: Boolean((c as { invalid?: boolean }).invalid),
+        }));
+        const out = this.master.finish({ chatId: a.chatId, messageId: a.assistantId, content, toolCalls: calls });
+        planId = out.planId;
+        content = out.content;
+      }
     } catch (err) {
       if (!a.signal.aborted) streamError = streamError ?? err;
     }
@@ -221,8 +257,8 @@ export class ChatService {
       error = "The AI sent back an empty answer. Try again, or choose another model.";
     }
     this.db
-      .prepare("UPDATE messages SET content = ?, status = ?, error = ?, sources = ?, tokens_in = ?, tokens_out = ? WHERE id = ?")
-      .run(content, status, error, JSON.stringify(sources), tokensIn, tokensOut, a.assistantId);
+      .prepare("UPDATE messages SET content = ?, status = ?, error = ?, sources = ?, tokens_in = ?, tokens_out = ?, plan_id = ? WHERE id = ?")
+      .run(content, status, error, JSON.stringify(sources), tokensIn, tokensOut, planId, a.assistantId);
     this.db.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").run(now(), a.chatId);
 
     const message = this.getMessage(a.assistantId)!;

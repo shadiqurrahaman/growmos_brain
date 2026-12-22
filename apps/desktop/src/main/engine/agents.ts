@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { TABLE_NAME, toTableName, type Agent, type AgentStatus, type AgentTemplate, type AgentVersion, type RoleCard } from "@growmos/shared";
+import { TABLE_NAME, toTableName, type Agent, type AgentKind, type AgentStatus, type AgentTemplate, type AgentVersion, type RoleCard } from "@growmos/shared";
 import { tx, type Db } from "./db";
 import { UserError, type KnowledgeStore } from "./knowledge";
 import { getTemplate, TEMPLATES } from "./templates";
@@ -43,6 +43,7 @@ type AgentRow = {
   slug: string;
   template: string | null;
   status: AgentStatus;
+  kind: AgentKind;
   version: number;
   default_chat_id: string | null;
   created_at: string;
@@ -59,7 +60,7 @@ export class AgentStore {
 
   list(opts: { includeArchived?: boolean } = {}): Agent[] {
     const rows = this.db
-      .prepare(`SELECT * FROM agents ${opts.includeArchived ? "" : "WHERE status = 'active'"} ORDER BY created_at, name`)
+      .prepare(`SELECT * FROM agents WHERE kind = 'agent' ${opts.includeArchived ? "" : "AND status = 'active'"} ORDER BY created_at, name`)
       .all() as AgentRow[];
     return rows.map((r) => this.toAgent(r));
   }
@@ -73,6 +74,37 @@ export class AgentStore {
     const agent = this.get(id);
     if (!agent) throw new UserError("That agent no longer exists.");
     return agent;
+  }
+
+  /** The built-in master agent: created once, never listed, never archived. */
+  ensureMaster(): Agent {
+    const row = this.db.prepare("SELECT * FROM agents WHERE kind = 'master'").get() as AgentRow | undefined;
+    if (row) return this.toAgent(row);
+    const id = randomUUID();
+    const chatId = randomUUID();
+    const at = now();
+    const card: RoleCard = {
+      job: "Talks with the owner, turns requests into a plan of tasks for the agents, and reports on the team from recorded updates.",
+      never: ["Invent progress that is not recorded", "Start work before the owner approves the plan"],
+      tools: [],
+      schedule: "",
+      knowledgeTables: [],
+      model: null,
+      instructions: "",
+    };
+    tx(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO agents (id, name, slug, template, status, kind, version, default_chat_id, created_at, updated_at)
+           VALUES (?, 'Master agent', '_master', NULL, 'active', 'master', 1, ?, ?, ?)`,
+        )
+        .run(id, chatId, at, at);
+      this.addVersion(id, 1, "Master agent", card, "you", "Created", at);
+      this.db
+        .prepare("INSERT INTO chats (id, agent_id, title, created_at, updated_at) VALUES (?, ?, 'New chat', ?, ?)")
+        .run(chatId, id, at, at);
+    });
+    return this.require(id);
   }
 
   create(input: { name: string; template?: string; card?: Partial<RoleCard> }): Agent {
@@ -128,7 +160,8 @@ export class AgentStore {
     }
     const name = input.name === undefined ? current.name : text(input.name, "The name", LIMITS.name, true);
     const reason = input.reason === undefined ? null : text(input.reason, "The reason", LIMITS.reason, false) || null;
-    const card = this.checkTables(cleanRoleCard({ ...current.card, ...input.card }), current.slug, current.card.knowledgeTables);
+    // The master has no knowledge table of its own (its slug is not a table name).
+    const card = this.checkTables(cleanRoleCard({ ...current.card, ...input.card }), current.kind === "master" ? null : current.slug, current.card.knowledgeTables);
     return this.saveVersion(current, name, card, input.by ?? "you", reason);
   }
 
@@ -155,7 +188,7 @@ export class AgentStore {
   }
 
   setStatus(id: string, status: AgentStatus): Agent {
-    this.require(id);
+    if (this.require(id).kind === "master") throw new UserError("The master agent can't be archived.");
     if (status !== "active" && status !== "archived") throw new UserError("Choose active or archived.");
     this.db.prepare("UPDATE agents SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
     return this.require(id);
@@ -185,14 +218,14 @@ export class AgentStore {
    * Tables newly added to the card must exist. Names that were already in the previous card but have since
    * disappeared are dropped quietly. The agent's own table is always included.
    */
-  private checkTables(card: RoleCard, ownTable: string, previous: string[] | undefined): RoleCard {
+  private checkTables(card: RoleCard, ownTable: string | null, previous: string[] | undefined): RoleCard {
     const known = new Set(this.store.listTables().map((t) => t.name));
     const kept: string[] = [];
     for (const name of card.knowledgeTables) {
       if (known.has(name)) kept.push(name);
       else if (!previous?.includes(name)) throw new UserError(`The knowledge table "${name}" doesn't exist.`);
     }
-    return { ...card, knowledgeTables: Array.from(new Set([ownTable, ...kept])) };
+    return { ...card, knowledgeTables: Array.from(new Set([...(ownTable ? [ownTable] : []), ...kept])) };
   }
 
   /** A table name from the agent's name that no agent or table uses yet. */
@@ -217,6 +250,7 @@ export class AgentStore {
       slug: r.slug,
       template: r.template,
       status: r.status,
+      kind: r.kind ?? "agent",
       version: r.version,
       card: JSON.parse(v.card) as RoleCard,
       defaultChatId: r.default_chat_id ?? "",

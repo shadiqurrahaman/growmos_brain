@@ -92,6 +92,9 @@ export type RoleCard = {
 
 export type AgentStatus = "active" | "archived";
 
+/** "master" is the built-in master agent (never in agents.list, not archivable). */
+export type AgentKind = "agent" | "master";
+
 export type Agent = {
   id: string;
   name: string;
@@ -100,6 +103,8 @@ export type Agent = {
   /** Template id it was created from, if any. */
   template: string | null;
   status: AgentStatus;
+  /** "master" only for the built-in master agent (reached through master.info()). */
+  kind: AgentKind;
   version: number;
   card: RoleCard;
   /** The chat that opens with the agent. */
@@ -163,6 +168,8 @@ export type ChatMessage = {
   status: MessageStatus;
   /** A plain sentence when status is "error". */
   error: string | null;
+  /** The plan the master agent proposed in this message (see plans.get), or null. */
+  planId: string | null;
   createdAt: string;
 };
 
@@ -196,6 +203,124 @@ export type Suggestion = {
   status: SuggestionStatus;
   createdAt: string;
   resolvedAt: string | null;
+};
+
+// ── Master agent, plans and tasks ──────────────────────────────────────────
+
+/** The master agent and the chat the Home screen opens with it (more chats: chats.create(agent.id)). */
+export type MasterInfo = {
+  agent: Agent;
+  chatId: string;
+};
+
+export type PlanStatus = "pending" | "approved" | "rejected";
+
+/**
+ * draft = in a plan that is not approved yet; queued = waiting for its agent; working; review = result waits
+ * for the owner's Accept or send-back; done; needs_agent = approved but no agent (assign one or create the
+ * suggested one); failed (error says why; retry); cancelled.
+ */
+export type TaskStatus = "draft" | "queued" | "working" | "review" | "done" | "needs_agent" | "failed" | "cancelled";
+
+/** A drafted role card for an agent the master thinks is missing. One click creates it. */
+export type SuggestedAgent = {
+  name: string;
+  job: string;
+  never: string[];
+  instructions: string;
+};
+
+export type Task = {
+  id: string;
+  planId: string;
+  title: string;
+  brief: string;
+  agentId: string | null;
+  /** The assigned agent's name, null when none. */
+  agentName: string | null;
+  /** Set when no existing agent fits; null once an agent is assigned. */
+  suggestedAgent: SuggestedAgent | null;
+  /** YYYY-MM-DD or null. */
+  dueDate: string | null;
+  status: TaskStatus;
+  /** A plain sentence when status is "failed". */
+  error: string | null;
+  /** How many times a run was started. */
+  attempts: number;
+  /** How many results (versions) exist. */
+  resultCount: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  updatedAt: string;
+};
+
+export type TaskResult = {
+  version: number;
+  content: string;
+  model: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  /** The owner's feedback that led to this version (null for the first). */
+  feedback: string | null;
+  createdAt: string;
+};
+
+/** One line of the update log the master agent reads ("started", "ready for review", "failed: ..."). */
+export type TaskLogEntry = {
+  id: number;
+  taskId: string;
+  kind: string;
+  text: string;
+  createdAt: string;
+};
+
+export type TaskDetail = Task & {
+  /** Finished results, oldest first. The last one is current. */
+  results: TaskResult[];
+  /** The update log, oldest first. */
+  events: TaskLogEntry[];
+  /** The text written so far while status is "working" (refreshes with task events), else null. */
+  partialContent: string | null;
+  /** The owner's feedback waiting for the next run, or null. */
+  pendingFeedback: string | null;
+};
+
+export type Plan = {
+  id: string;
+  chatId: string;
+  /** The master's chat message that carries this plan (ChatMessage.planId). */
+  messageId: string;
+  summary: string;
+  status: PlanStatus;
+  tasks: Task[];
+  createdAt: string;
+  resolvedAt: string | null;
+};
+
+export type PlanTaskEdit = {
+  id: string;
+  title?: string;
+  brief?: string;
+  /** Assign an existing agent, or null to leave it unassigned (the suggested agent applies). */
+  agentId?: string | null;
+  /** YYYY-MM-DD, or null to clear. */
+  dueDate?: string | null;
+  /** Drops the task from the plan (a plan keeps at least one task). */
+  remove?: boolean;
+};
+
+/** Pushed whenever a plan or a task changes. `waiting` is the new tasks.waitingCount().total (suggestions excluded from the push trigger). */
+export type TasksEvent =
+  | { type: "task"; task: Task; waiting: number }
+  | { type: "plan"; plan: Plan; waiting: number };
+
+/** What waits for the owner. */
+export type WaitingCount = {
+  plans: number;
+  reviews: number;
+  suggestions: number;
+  total: number;
 };
 
 export type AiModel = {
@@ -341,6 +466,40 @@ export type GrowmosApi = {
     modelChoices(opts?: { refresh?: boolean }): Promise<ProviderModelChoices[]>;
     /** All picks of modelChoices, flattened (kept for older screens). */
     recommendedModels(opts?: { provider?: AiProvider }): Promise<RecommendedModel[]>;
+  };
+  master: {
+    /** The built-in master agent and its main chat. Chat with it through chats.* (send, stop, onEvent). */
+    info(): Promise<MasterInfo>;
+  };
+  plans: {
+    get(id: string): Promise<Plan | null>;
+    /** Newest first. */
+    list(opts?: { status?: PlanStatus }): Promise<Plan[]>;
+    /** Edits tasks of a pending plan (title, brief, agent, due date, remove) and/or its summary. */
+    update(input: { id: string; summary?: string; tasks?: PlanTaskEdit[] }): Promise<Plan>;
+    /** Tasks with an agent become queued and start; the others become needs_agent. */
+    approve(id: string): Promise<Plan>;
+    /** Cancels the plan's tasks. */
+    reject(id: string): Promise<Plan>;
+  };
+  tasks: {
+    list(opts?: { status?: TaskStatus | TaskStatus[]; agentId?: string; planId?: string }): Promise<Task[]>;
+    get(id: string): Promise<TaskDetail | null>;
+    /** review -> done. */
+    accept(id: string): Promise<Task>;
+    /** review -> queued; the agent writes a new version taking the feedback into account. */
+    sendBack(id: string, feedback: string): Promise<Task>;
+    /** failed or cancelled -> queued. */
+    retry(id: string): Promise<Task>;
+    /** Stops a running task or drops a waiting one. */
+    cancel(id: string): Promise<Task>;
+    /** Gives a task without an agent an existing agent (queued if its plan is approved). */
+    assign(id: string, agentId: string): Promise<Task>;
+    /** Creates the agent the master suggested for this task and assigns it. */
+    createSuggestedAgent(id: string): Promise<Agent>;
+    /** Pending plans + tasks in review + pending suggestions. */
+    waitingCount(): Promise<WaitingCount>;
+    onEvent(listener: (event: TasksEvent) => void): () => void;
   };
   updates: {
     status(): Promise<UpdateStatus>;

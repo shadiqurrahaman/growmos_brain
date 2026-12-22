@@ -4,6 +4,10 @@ import { MockLanguageModelV4 } from "ai/test";
 /** Markers the engine puts in prompts for one-shot tasks, so the fake model can answer them. */
 export const TASK_DRAFT = "[task: draft-role-card]";
 export const TASK_SUGGEST = "[task: suggest-change]";
+/** Put in the prompt of every background task run. */
+export const TASK_RUN = "[task: run-task]";
+/** The master agent's prompt starts with this sentence (the fake model recognises it). */
+export const MASTER_INTRO = "You are the master agent of one business owner's team of AI agents.";
 
 const usage = (input: number, output: number) => ({
   inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
@@ -65,10 +69,16 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
     },
     doStream: async (options) => {
       const { system, lastUser } = promptParts(options);
+      if (system.includes(MASTER_INTRO) && /\bplan\b/i.test(lastUser)) return planStream(system, lastUser, delayMs);
       const titles = [...system.matchAll(/^### \[[^\]]*\] (.+)$/gm)].map((m) => m[1]);
-      const reply =
+      let reply =
         `Fake reply to: "${lastUser.trim().slice(0, 200)}".` +
         (titles.length ? ` I used: ${titles.join(", ")}.` : " I had no knowledge for this.");
+      if (system.includes(TASK_RUN)) {
+        const title = /^Task: (.+)$/m.exec(lastUser)?.[1] ?? "task";
+        const feedback = /^Owner feedback: (.+)$/m.exec(lastUser)?.[1];
+        reply = `Fake result for task "${title.slice(0, 120)}".` + (feedback ? ` Revised after feedback: ${feedback.slice(0, 200)}` : "");
+      }
       const chunks = reply.match(/\S+\s*/g) ?? [reply];
       const signal = options.abortSignal;
       let i = 0;
@@ -97,4 +107,46 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
       return { stream };
     },
   });
+}
+
+/**
+ * The master's answer to a message containing "plan": a sentence, then a propose_plan tool call with
+ * one task for the first existing agent (if any) and one task that no agent fits (needs_agent).
+ */
+async function planStream(system: string, lastUser: string, delayMs: number) {
+  const agentId = /\(id: ([0-9a-f-]{36})\)/.exec(system)?.[1] ?? null;
+  const input = {
+    summary: "Two steps for your request",
+    tasks: [
+      { title: "Write the first draft", brief: `Do this for the owner: ${lastUser.trim().slice(0, 200)}`, agentId, suggestedAgent: null, due: null },
+      {
+        title: "Design the follow-up reel",
+        brief: "Plan and script a short follow-up reel.",
+        agentId: null,
+        suggestedAgent: { name: "Reel Planner", job: "Plans and scripts short reels.", never: ["Publish anything"], instructions: "Keep scripts under 60 seconds." },
+        due: null,
+      },
+    ],
+  };
+  const text = "Here is a plan for you to approve. ";
+  const chunks = text.match(/\S+\s*/g) ?? [text];
+  let i = 0;
+  const stream = new ReadableStream<LanguageModelV4StreamPart>({
+    async pull(controller) {
+      if (i === 0) {
+        controller.enqueue({ type: "stream-start", warnings: [] });
+        controller.enqueue({ type: "text-start", id: "t" });
+      }
+      if (i < chunks.length) {
+        await sleep(delayMs);
+        controller.enqueue({ type: "text-delta", id: "t", delta: chunks[i++] });
+      } else {
+        controller.enqueue({ type: "text-end", id: "t" });
+        controller.enqueue({ type: "tool-call", toolCallId: "plan-1", toolName: "propose_plan", input: JSON.stringify(input) });
+        controller.enqueue({ type: "finish", usage: usage(50, 80), finishReason: { unified: "tool-calls", raw: "tool_calls" } });
+        controller.close();
+      }
+    },
+  });
+  return { stream };
 }
