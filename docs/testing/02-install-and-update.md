@@ -24,6 +24,7 @@ Tick each box as you go. If something looks different from what's written here, 
    - [ ] The top one is labelled **Pre-release**.
 5. In that top version, scroll down to **Assets** and click it if it is closed.
    - [ ] You see a file called **`GrowMos-Setup-<version>.exe`**, for example `GrowMos-Setup-0.1.1.exe`.
+   - [ ] You can ignore the other files there (**.blockmap**, **latest.yml**, **Source code**). GrowMos uses them for updates.
 6. Click that file name.
    - [ ] The download starts.
 7. Your browser may say the file **isn't commonly downloaded** or may block it. This is expected in testing. Keep the file:
