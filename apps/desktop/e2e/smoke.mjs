@@ -37,13 +37,14 @@ const shot = (name) => page.screenshot({ path: join(shots, `${name}.png`) });
 try {
   await step("home opens with starter tables", async () => {
     await page.getByRole("heading", { name: "Home" }).waitFor();
-    await page.getByRole("button", { name: "Setup 0/5" }).waitFor();
+    await page.getByRole("button", { name: "Setup 0/3" }).waitFor();
+    await page.getByRole("region", { name: "Set up your profile" }).waitFor();
     await shot("01-home");
   });
 
-  await step("'Add your profile' opens the empty profile table", async () => {
-    await page.getByRole("button", { name: "Setup 0/5" }).click();
-    await page.getByRole("button", { name: "Add your profile" }).click();
+  await step("the profile table starts empty", async () => {
+    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Knowledge" }).click();
+    await page.getByRole("navigation", { name: "Knowledge tables" }).getByRole("button", { name: /^profile/ }).click();
     await page.getByRole("heading", { name: "profile" }).waitFor();
     await page.getByText("No entries yet").waitFor();
   });
@@ -103,9 +104,9 @@ try {
     await shot("05-search");
   });
 
-  await step("home shows the profile step as done", async () => {
+  await step("home keeps the setup steps (interview profile is separate)", async () => {
     await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Home" }).click();
-    await page.getByRole("button", { name: "Setup 2/5" }).waitFor();
+    await page.getByRole("button", { name: "Setup 0/3" }).waitFor();
     await shot("06-home-after");
   });
 

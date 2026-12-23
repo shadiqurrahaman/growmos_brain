@@ -19,7 +19,7 @@ import { providerOf, toUserError, type AiService } from "./ai";
 import { tx, type Db } from "./db";
 import { TASK_RUN } from "./fakeModel";
 import { UserError, type KnowledgeStore } from "./knowledge";
-import { buildSystemPrompt, type PromptKnowledge } from "./prompt";
+import { buildSystemPrompt, NO_OWNER, stripFences, type OwnerContext, type PromptKnowledge } from "./prompt";
 
 /** At most this many tasks run at once, and only one per agent. */
 export const MAX_RUNNING = 2;
@@ -106,6 +106,8 @@ export class TaskService {
   onEvent: (event: TasksEvent) => void = () => {};
   private running = new Map<string, { agentId: string; controller: AbortController; done: Promise<void> }>();
   private stopping = false;
+  /** The owner's profile summary for the prompt; set by the interview service. */
+  ownerContext: () => OwnerContext = () => NO_OWNER;
 
   constructor(
     private db: Db,
@@ -510,7 +512,7 @@ export class TaskService {
 
       const result = streamText({
         model,
-        instructions: `${TASK_RUN}\n${buildSystemPrompt(agent.name, agent.card, knowledge)}\n\n${TASK_RULES}`,
+        instructions: `${TASK_RUN}\n${buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext())}\n\n${TASK_RULES}`,
         messages: [{ role: "user", content: taskMessage(row, previous && feedback ? { content: previous.content, feedback } : null) }],
         abortSignal: signal,
         maxRetries: 1,
@@ -683,7 +685,7 @@ function taskMessage(row: TaskRow, previous: { content: string; feedback: string
   if (row.due_date) parts.push(`Due: ${row.due_date}`);
   if (previous) {
     parts.push(
-      `Your previous result:\n<previous-result>\n${previous.content.slice(0, PREVIOUS_RESULT_CHARS).replace(/<\s*\/?\s*(team-record|knowledge|previous-result)\b[^>]*>/gi, "")}\n</previous-result>`,
+      `Your previous result:\n<previous-result>\n${stripFences(previous.content.slice(0, PREVIOUS_RESULT_CHARS))}\n</previous-result>`,
     );
     parts.push(`Owner feedback: ${previous.feedback}`);
     parts.push("Write an improved version that takes the feedback into account.");

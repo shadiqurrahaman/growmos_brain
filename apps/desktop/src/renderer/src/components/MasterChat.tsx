@@ -3,6 +3,8 @@ import { Copy20Regular, ErrorCircle16Regular, Send20Filled, Sparkle20Filled, Spa
 import type { Agent, ChatEvent, ChatMessage } from "@growmos/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SafeMarkdown } from "./Markdown";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { InterviewStrip } from "./InterviewStrip";
 import { errorText, useNotify } from "./notify";
 import { PlanCard } from "./PlanCard";
 
@@ -177,6 +179,9 @@ export function MasterChat({
 
   return (
     <div className={s.wrap}>
+      <ErrorBoundary fallback={null}>
+        <InterviewStrip toasterId={toasterId} hideWhenFresh />
+      </ErrorBoundary>
       <div className={s.messages} role="log" aria-label="Master chat" aria-live="polite" aria-busy={streaming}>
         {messages.length === 0 && (
           <div className={s.empty}>

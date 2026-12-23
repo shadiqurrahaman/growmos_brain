@@ -4,6 +4,7 @@ import { MockLanguageModelV4 } from "ai/test";
 /** Markers the engine puts in prompts for one-shot tasks, so the fake model can answer them. */
 export const TASK_DRAFT = "[task: draft-role-card]";
 export const TASK_SUGGEST = "[task: suggest-change]";
+export const TASK_EXTRACT = "[task: extract-profile]";
 /** Put in the prompt of every background task run. */
 export const TASK_RUN = "[task: run-task]";
 /** The master agent's prompt starts with this sentence (the fake model recognises it). */
@@ -49,6 +50,14 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
           schedule: "Only when asked",
           instructions: "Be brief and clear.",
         };
+      } else if (system.includes(TASK_EXTRACT)) {
+        // Deterministic drafts: the first sentence is "about"; a sentence mentioning offers/prices is "offer".
+        const sentences = lastUser.replace(/<\/?pasted-text>/g, "").match(/[^.!?\n]+[.!?]?/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
+        const answers: { questionId: string; text: string }[] = [];
+        if (sentences[0]) answers.push({ questionId: "about", text: sentences[0] });
+        const offer = sentences.find((s) => /\b(offer|sell|price|course)\b|[$€£]/i.test(s));
+        if (offer) answers.push({ questionId: "offer", text: offer });
+        out = { answers };
       } else if (system.includes(TASK_SUGGEST)) {
         out = {
           reason: "Make replies shorter, as the feedback asked.",
@@ -74,6 +83,9 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
       let reply =
         `Fake reply to: "${lastUser.trim().slice(0, 200)}".` +
         (titles.length ? ` I used: ${titles.join(", ")}.` : " I had no knowledge for this.");
+      // Proves the owner's profile summary reached the prompt: lists the labels it contains.
+      const profile = /<owner-profile>\n([\s\S]*?)\n<\/owner-profile>/.exec(system)?.[1];
+      if (profile) reply += ` I know the owner: ${[...profile.matchAll(/^- ([A-Za-z]+):/gm)].map((m) => m[1]).join(", ")}.`;
       if (system.includes(TASK_RUN)) {
         const title = /^Task: (.+)$/m.exec(lastUser)?.[1] ?? "task";
         const feedback = /^Owner feedback: (.+)$/m.exec(lastUser)?.[1];

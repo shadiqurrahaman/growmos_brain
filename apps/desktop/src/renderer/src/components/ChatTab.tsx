@@ -24,6 +24,8 @@ import {
 import type { Agent, Chat, ChatEvent, ChatMessage, Suggestion } from "@growmos/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentAvatar } from "./AgentAvatar";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { InterviewStrip } from "./InterviewStrip";
 import { errorText, useNotify } from "./notify";
 import { SafeMarkdown } from "./Markdown";
 import { SuggestionCard } from "./SuggestionCard";
@@ -275,6 +277,9 @@ export function ChatTab({
         </div>
 
         <div className={s.main}>
+          <ErrorBoundary fallback={null}>
+            <InterviewStrip toasterId={toasterId} />
+          </ErrorBoundary>
           <div className={s.messages} role="log" aria-live="polite" aria-busy={streaming}>
             {messages.length === 0 && <div className={s.empty}>No messages yet</div>}
             {messages.map((m) =>

@@ -9,9 +9,11 @@ import {
   Settings24Regular,
   TaskListLtr24Regular,
 } from "@fluentui/react-icons";
-import type { EmbeddingStatus, UpdateStatus } from "@growmos/shared";
+import type { EmbeddingStatus, InterviewQuestionId, UpdateStatus } from "@growmos/shared";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { InterviewDialog } from "./components/InterviewDialog";
+import { onOpenInterview } from "./components/interview";
 import { useNotify } from "./components/notify";
 import { NewAgentDialog } from "./components/NewAgentDialog";
 import { AgentPage } from "./pages/AgentPage";
@@ -129,6 +131,9 @@ export function App() {
   const [badges, setBadges] = useState({ waiting: 0, working: 0 });
   // The New agent dialog: closed, or open (optionally on a template tile / "describe").
   const [newAgent, setNewAgent] = useState<{ initial: string | null } | null>(null);
+  // The profile interview dialog: closed (undefined) or open on a question / the paste view / the first open question (null).
+  const [interview, setInterview] = useState<InterviewQuestionId | "paste" | null | undefined>(undefined);
+  useEffect(() => onOpenInterview(setInterview), []);
   const [query, setQuery] = useState("");
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -298,6 +303,9 @@ export function App() {
         }}
       />
       </ErrorBoundary>
+      {interview !== undefined && (
+        <InterviewDialog at={interview} toasterId={toasterId} onClose={() => setInterview(undefined)} />
+      )}
       <Toaster toasterId={toasterId} position="bottom-end" />
     </div>
   );

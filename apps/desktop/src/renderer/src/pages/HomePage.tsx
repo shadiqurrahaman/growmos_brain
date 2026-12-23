@@ -7,13 +7,15 @@ import {
   Circle20Regular,
   ClipboardTaskListLtr24Regular,
   Flash24Regular,
+  PersonInfo24Regular,
   Rocket20Regular,
 } from "@fluentui/react-icons";
-import type { Agent, AiStatus, KbTable, MasterInfo } from "@growmos/shared";
+import type { Agent, AiStatus, MasterInfo } from "@growmos/shared";
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import type { PageId } from "../App";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { MasterChat } from "../components/MasterChat";
+import { openInterview, reminderVisible, useInterview } from "../components/interview";
 import { errorText, useNotify } from "../components/notify";
 import { TaskDrawer } from "../components/TaskDrawer";
 import { WAITING_CHANGED } from "../components/waiting";
@@ -76,6 +78,28 @@ const useStyles = makeStyles({
     ":hover": { background: tokens.colorNeutralBackground1Hover },
   },
   stepGrow: { flex: "1" },
+  welcome: {
+    flex: "none",
+    display: "flex",
+    alignItems: "center",
+    gap: "14px",
+    padding: "12px 16px",
+    background: "#ffffff",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderLeft: "3px solid #0f6cbd",
+    borderRadius: tokens.borderRadiusXLarge,
+  },
+  welcomeIcon: {
+    width: "40px",
+    height: "40px",
+    flex: "none",
+    borderRadius: "10px",
+    background: "#ebf3fc",
+    color: "#0f548c",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });
 
 export function HomePage({
@@ -92,7 +116,7 @@ export function HomePage({
   const notify = useNotify(toasterId);
   const s = useStyles();
   const [master, setMaster] = useState<MasterInfo | null>(null);
-  const [tables, setTables] = useState<KbTable[]>([]);
+  const interview = useInterview();
   const [ai, setAi] = useState<AiStatus | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [counts, setCounts] = useState({ working: 0, review: 0, waiting: 0 });
@@ -115,16 +139,14 @@ export function HomePage({
   // One failing call must not blank Home: show whatever loaded.
   useEffect(() => {
     void Promise.allSettled([
-      window.growmos.kb.listTables(),
       window.growmos.ai.status(),
       window.growmos.agents.list(),
       window.growmos.master.info(),
-    ]).then(([t, a, ag, m]) => {
-      if (t.status === "fulfilled") setTables(t.value);
+    ]).then(([a, ag, m]) => {
       if (a.status === "fulfilled") setAi(a.value);
       if (ag.status === "fulfilled") setAgents(ag.value);
       if (m.status === "fulfilled") setMaster(m.value);
-      const failed = [t, a, ag, m].find((r) => r.status === "rejected");
+      const failed = [a, ag, m].find((r) => r.status === "rejected");
       if (failed) notify(errorText((failed as PromiseRejectedResult).reason), "error");
       setLoaded(true);
     });
@@ -140,11 +162,15 @@ export function HomePage({
     };
   }, [loadCounts]);
 
-  const filled = (name: string) => (tables.find((t) => t.name === name)?.entryCount ?? 0) > 0;
+  const profileDone = interview?.done ?? false;
   const steps = [
-    { label: "Add your profile", done: filled("profile"), page: "knowledge" as PageId, table: "profile" },
-    { label: "Add your tone of voice", done: filled("tones"), page: "knowledge" as PageId, table: "tones" },
-    { label: "Add your offers", done: filled("offers"), page: "knowledge" as PageId, table: "offers" },
+    {
+      label: `Profile ${interview?.answered ?? 0}/${interview?.total ?? 8}`,
+      done: profileDone,
+      page: "home" as PageId,
+      table: undefined,
+      interview: true,
+    },
     { label: "Add AI key", done: ai?.hasKey ?? false, page: "settings" as PageId, table: undefined },
     { label: "Create your first agent", done: agents.length > 0, page: "agents" as PageId, table: undefined, create: true },
   ];
@@ -167,10 +193,10 @@ export function HomePage({
             <PopoverSurface>
               <div className={s.steps}>
                 {steps.map((st) => (
-                  <button key={st.label} className={s.step} onClick={() => (st.create ? newAgent() : go(st.page, st.table))}>
+                  <button key={st.label} className={s.step} onClick={() => (st.interview ? openInterview() : st.create ? newAgent() : go(st.page, st.table))}>
                     {st.done ? <CheckmarkCircle20Filled color="#107c10" /> : <Circle20Regular />}
                     <span className={s.stepGrow}>{st.label}</span>
-                    <ChevronRight20Regular />
+                    {st.interview && !st.done ? <span style={{ color: "#0f548c", fontWeight: 600 }}>Continue</span> : <ChevronRight20Regular />}
                   </button>
                 ))}
               </div>
@@ -178,6 +204,29 @@ export function HomePage({
           </Popover>
         )}
       </div>
+
+      {interview && interview.answered === 0 && interview.skipped === 0 && reminderVisible(interview) && (
+        <section className={s.welcome} aria-label="Set up your profile">
+          <span className={s.welcomeIcon}>
+            <PersonInfo24Regular />
+          </span>
+          <div className={s.stepGrow}>
+            <Text weight="semibold" size={400}>
+              Set up your profile
+            </Text>
+            <span style={{ marginLeft: "10px", color: tokens.colorNeutralForeground3, fontSize: "13px" }}>2 min</span>
+          </div>
+          <Button
+            appearance="subtle"
+            onClick={() => void window.growmos.interview.hideReminder().catch((err: unknown) => notify(errorText(err), "error"))}
+          >
+            Later
+          </Button>
+          <Button appearance="primary" onClick={() => openInterview()}>
+            Start
+          </Button>
+        </section>
+      )}
 
       <div className={s.tiles}>
         <Tile icon={<Bot24Regular />} label="Agents" value={agents.length} onClick={() => go("agents")} />

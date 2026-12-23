@@ -210,6 +210,15 @@ export const MIGRATIONS: string[] = [
   UPDATE agents SET slug = '_master' WHERE kind = 'master';
   CREATE UNIQUE INDEX agents_one_master ON agents (kind) WHERE kind = 'master';
   `,
+  // 5: profile interview. The answer text lives only in the linked knowledge entry.
+  `
+  CREATE TABLE interview_answers (
+    question_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'answered', 'skipped')),
+    entry_id TEXT,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: Db) {

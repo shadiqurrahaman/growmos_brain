@@ -22,6 +22,9 @@ export type Embedder = {
 
 const LIMITS = { title: 200, content: 50_000, description: 500 };
 
+/** The longest entry content (the interview answer limit is the same). */
+export const ENTRY_CONTENT_MAX = LIMITS.content;
+
 /** Tables every new workspace starts with. Empty: the owner fills them, nothing is invented. */
 const STARTER_TABLES: { name: string; description: string }[] = [
   { name: "profile", description: "Who you are and what you do" },
@@ -68,6 +71,34 @@ export class KnowledgeStore {
 
   setEmbedder(embedder: Embedder) {
     this.embedder = embedder;
+  }
+
+  private entryListeners: ((entryId: string) => void)[] = [];
+
+  /** Calls `fn` with the entry id after an entry is saved, restored or deleted (used by the profile interview). */
+  onEntryChange(fn: (entryId: string) => void) {
+    this.entryListeners.push(fn);
+  }
+
+  private notifyEntry(id: string) {
+    for (const fn of this.entryListeners) {
+      try {
+        fn(id);
+      } catch (err) {
+        console.error("[knowledge] listener failed", err);
+      }
+    }
+  }
+
+  /** The id of the shared table with this name, recreated (with its starter description) if the owner deleted it. */
+  ensureSharedTable(name: string): string {
+    const found = this.db.prepare("SELECT id, kind FROM kb_tables WHERE name = ?").get(name) as { id: string; kind: string } | undefined;
+    if (found) {
+      if (found.kind !== "shared") throw new UserError(`A table named ${name} is used by an agent. Rename it in Knowledge first.`);
+      return found.id;
+    }
+    const starter = STARTER_TABLES.find((t) => t.name === name);
+    return this.insertTable(name, "shared", starter?.description ?? "");
   }
 
   /** Creates the starter tables on the very first run. */
@@ -181,15 +212,19 @@ export class KnowledgeStore {
     return row ? toEntry(row) : null;
   }
 
-  saveEntry(input: {
-    id?: string;
-    tableId: string;
-    title: string;
-    content: string;
-    baseVersion?: number;
-    reason?: string;
-    by?: string;
-  }): KbEntry {
+  /** `inTx` runs inside the same transaction once the entry id is known (used to link records atomically). */
+  saveEntry(
+    input: {
+      id?: string;
+      tableId: string;
+      title: string;
+      content: string;
+      baseVersion?: number;
+      reason?: string;
+      by?: string;
+    },
+    inTx?: (entryId: string) => void,
+  ): KbEntry {
     const title = cleanText(input.title, "Title", LIMITS.title);
     const content = cleanText(input.content, "Content", LIMITS.content);
     const by = input.by ?? "you";
@@ -219,6 +254,7 @@ export class KnowledgeStore {
           )
           .run(input.tableId, title, content, version, by, at, rev, input.id);
         this.addHistory(input.id, version, title, content, false, by, input.reason ?? null, at);
+        inTx?.(input.id);
         return input.id;
       }
 
@@ -230,11 +266,13 @@ export class KnowledgeStore {
         )
         .run(id, input.tableId, title, content, by, at, at, rev);
       this.addHistory(id, 1, title, content, false, by, input.reason ?? null, at);
+      inTx?.(id);
       return id;
     });
 
     this.touchTable(input.tableId);
     this.onEntriesChanged();
+    this.notifyEntry(saved);
     return this.getEntry(saved)!;
   }
 
@@ -250,6 +288,7 @@ export class KnowledgeStore {
         .run(version, by, now(), this.nextLocalRev(), id);
       this.addHistory(id, version, row.title, row.content, true, by, null, now());
     });
+    this.notifyEntry(id);
   }
 
   history(entryId: string): KbEntryVersion[] {
@@ -321,6 +360,39 @@ export class KnowledgeStore {
         "UPDATE kb_entries SET embedding = ?, embedding_version = ?, embedding_model = ? WHERE id = ? AND version = ?",
       )
       .run(bytes, version, model, id, version);
+  }
+
+  /** Live entries of a table with their last change time, newest first (for suggestions). */
+  recentEntries(tableId: string): { id: string; version: number; title: string; content: string; updatedAt: string }[] {
+    const rows = this.db
+      .prepare("SELECT id, version, title, content, updated_at FROM kb_entries WHERE table_id = ? AND deleted = 0 ORDER BY updated_at DESC, title")
+      .all(tableId) as { id: string; version: number; title: string; content: string; updated_at: string }[];
+    return rows.map((r) => ({ id: r.id, version: r.version, title: r.title, content: r.content, updatedAt: r.updated_at }));
+  }
+
+  /**
+   * Meaning similarity of `query` to the given entries (only those embedded with the current model, by their stored vectors).
+   * Null while the embedding model is not ready.
+   */
+  async similarity(query: string, entryIds: string[]): Promise<Map<string, number> | null> {
+    if (!this.embedder?.isReady() || !entryIds.length) return null;
+    let vector: Float32Array;
+    try {
+      vector = await this.embedder.embedQuery(query.trim().slice(0, 300));
+    } catch (err) {
+      console.error("[knowledge] query embedding failed", err);
+      return null;
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT id, embedding, embedding_model FROM kb_entries WHERE deleted = 0 AND id IN (${entryIds.map(() => "?").join(",")})`,
+      )
+      .all(...entryIds) as { id: string; embedding: Uint8Array | null; embedding_model: string | null }[];
+    const out = new Map<string, number>();
+    for (const r of rows) {
+      if (r.embedding && r.embedding_model === this.embedder.model) out.set(r.id, cosine(vector, toVector(r.embedding)));
+    }
+    return out;
   }
 
   // ── Search ──────────────────────────────────────────────────────────────

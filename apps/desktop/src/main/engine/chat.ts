@@ -5,7 +5,7 @@ import type { AgentStore } from "./agents";
 import { providerOf, toUserError, type AiService } from "./ai";
 import type { Db } from "./db";
 import { UserError, type KnowledgeStore } from "./knowledge";
-import { buildSystemPrompt, type PromptKnowledge } from "./prompt";
+import { buildSystemPrompt, NO_OWNER, type OwnerContext, type PromptKnowledge } from "./prompt";
 
 const MAX_MESSAGE_CHARS = 20_000;
 const HISTORY_MESSAGES = 20;
@@ -65,6 +65,8 @@ export class ChatService {
   private seq = 0;
   /** Set by the master service; used for chats of the built-in master agent. */
   master: MasterHooks | null = null;
+  /** The owner's profile summary for the prompt; set by the interview service. */
+  ownerContext: () => OwnerContext = () => NO_OWNER;
 
   constructor(
     private db: Db,
@@ -198,7 +200,7 @@ export class ChatService {
           if (entry) knowledge.push({ tableName: hit.tableName, title: entry.title, content: entry.content });
         }
         sources = hits.map((h) => ({ entryId: h.entryId, tableName: h.tableName, title: h.title }));
-        instructions = buildSystemPrompt(agent.name, agent.card, knowledge);
+        instructions = buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext());
       }
 
       const result = streamText({

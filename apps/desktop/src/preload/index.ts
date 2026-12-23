@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatEvent, EmbeddingStatus, GrowmosApi, TasksEvent, UpdateStatus } from "@growmos/shared";
+import type { ChatEvent, EmbeddingStatus, GrowmosApi, InterviewStatus, TasksEvent, UpdateStatus } from "@growmos/shared";
 
 /** The only door from the screens to the engine. The screens get no Node.js access. */
 async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -96,6 +96,18 @@ const api: GrowmosApi = {
       const handler = (_e: unknown, status: EmbeddingStatus) => listener(status);
       ipcRenderer.on("embeddings:status", handler);
       return () => ipcRenderer.removeListener("embeddings:status", handler);
+    },
+  },
+  interview: {
+    status: () => call("interview:status"),
+    answer: (questionId, text, baseVersion, fromEntryId) => call("interview:answer", questionId, text, baseVersion, fromEntryId),
+    skip: (questionId) => call("interview:skip", questionId),
+    extract: (text) => call("interview:extract", text),
+    hideReminder: () => call("interview:hideReminder"),
+    onChanged: (listener) => {
+      const handler = (_e: unknown, status: InterviewStatus) => listener(status);
+      ipcRenderer.on("interview:changed", handler);
+      return () => ipcRenderer.removeListener("interview:changed", handler);
     },
   },
   updates: {

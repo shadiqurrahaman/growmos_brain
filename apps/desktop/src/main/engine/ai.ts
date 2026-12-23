@@ -613,14 +613,18 @@ const badKey = (p: AiProvider = "openrouter") =>
   new UserError(p === "openrouter" ? "Your AI key wasn't accepted. Check it in Settings." : `Your ${PROVIDER_NAME[p]} key wasn't accepted. Check it in Settings.`);
 
 /** Like toUserError, for calls that need structured output (drafting agents, feedback suggestions). */
-export function toStructuredError(err: unknown, provider: AiProvider = "openrouter"): UserError {
+export function toStructuredError(
+  err: unknown,
+  provider: AiProvider = "openrouter",
+  unreadable = "This model can't draft agents. Choose another default model.",
+): UserError {
   if (err instanceof UserError) return err;
   let text = "";
   for (let e: any = err, depth = 0; e && depth < 5; e = e.lastError ?? e.cause, depth++) {
     text += ` ${e.name ?? ""} ${e.message ?? ""} ${e.responseBody ?? ""}`;
   }
   if (/NoObjectGenerated|No (object|output) generated|response_format|json_schema|structured|could not parse|JSON/i.test(text)) {
-    return new UserError("This model can't draft agents. Choose another default model.");
+    return new UserError(unreadable);
   }
   return toUserError(err, provider);
 }

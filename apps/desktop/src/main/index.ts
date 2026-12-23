@@ -7,6 +7,7 @@ import { ChatService } from "./engine/chat";
 import { openDb } from "./engine/db";
 import { EmbeddingService } from "./engine/embeddings";
 import { registerIpc } from "./engine/ipc";
+import { InterviewService } from "./engine/interview";
 import { KnowledgeStore } from "./engine/knowledge";
 import { MasterService } from "./engine/master";
 import { SecretStore } from "./engine/secrets";
@@ -82,6 +83,9 @@ async function start() {
   taskService = new TaskService(db, agents, store, ai);
   const tasks = taskService;
   const master = new MasterService(db, agents, store, ai, tasks, chats);
+  // The owner's profile summary goes into every agent's and the master's prompt.
+  const interview = new InterviewService(db, store, ai);
+  interview.wire(chats, tasks, master);
 
   const updater = new Updater(() => (quitting = true), {
     isPackaged: app.isPackaged,
@@ -95,6 +99,7 @@ async function start() {
     suggestions,
     master,
     tasks,
+    interview,
     ai,
     embeddings,
     info: { version: app.getVersion(), dataFolder, filesFolder },

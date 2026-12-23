@@ -2,6 +2,8 @@ import { makeStyles, Text, tokens } from "@fluentui/react-components";
 import type { AppInfo, EmbeddingStatus } from "@growmos/shared";
 import { useEffect, useState } from "react";
 import { AiSettings } from "../components/AiSettings";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import { ProfileSection } from "../components/ProfileSection";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: "16px", maxWidth: "900px" },
@@ -43,6 +45,9 @@ export function SettingsPage({ embedding, toasterId }: { embedding: EmbeddingSta
         Settings
       </Text>
       <AiSettings toasterId={toasterId} />
+      <ErrorBoundary>
+        <ProfileSection />
+      </ErrorBoundary>
       <div className={s.card}>
         <Row k="App version" v={info?.version ?? ""} />
         <Row k="Smart search" v={search} />

@@ -5,6 +5,7 @@ import type { AgentStore } from "./agents";
 import type { AiService } from "./ai";
 import type { ChatService } from "./chat";
 import type { EmbeddingService } from "./embeddings";
+import type { InterviewService } from "./interview";
 import { UserError, type KnowledgeStore } from "./knowledge";
 import type { MasterService } from "./master";
 import type { SuggestionService } from "./suggestions";
@@ -21,13 +22,14 @@ export function registerIpc(opts: {
   suggestions: SuggestionService;
   master: MasterService;
   tasks: TaskService;
+  interview: InterviewService;
   ai: AiService;
   embeddings: EmbeddingService;
   info: AppInfo;
   updater: Updater;
   getWindow: () => BrowserWindow | null;
 }) {
-  const { store, embeddings, info, agents, chats, suggestions, ai, master, tasks } = opts;
+  const { store, embeddings, info, agents, chats, suggestions, ai, master, tasks, interview } = opts;
 
   const handle = (channel: string, fn: (...args: any[]) => unknown) => {
     ipcMain.handle(channel, async (_event, ...args) => {
@@ -113,7 +115,14 @@ export function registerIpc(opts: {
   handle("ai:recommendedModels", (opts) => ai.recommendedModels(opts));
   handle("ai:modelChoices", (opts) => ai.modelChoices(opts));
 
-  handle("embeddings:status", () => embeddings.getStatus());
+  handle("interview:status", () => interview.refreshedStatus());
+  handle("interview:answer", (questionId, text, baseVersion, fromEntryId) => interview.answer(questionId, text, baseVersion, fromEntryId));
+  handle("interview:skip", (questionId) => interview.skip(questionId));
+  handle("interview:extract", (text) => interview.extract(text));
+  handle("interview:hideReminder", () => interview.hideReminder());
+  interview.onChanged = (status) => opts.getWindow()?.webContents.send("interview:changed", status);
+
+  handle("embeddings:status",() => embeddings.getStatus());
   embeddings.onStatus((status) => opts.getWindow()?.webContents.send("embeddings:status", status));
 
   handle("updates:status", () => opts.updater.getStatus());

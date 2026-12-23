@@ -63,6 +63,65 @@ export type UpdateStatus = {
   version: string | null;
 };
 
+// ── Profile interview ─────────────────────────────────────────────────────
+
+export type InterviewQuestionId =
+  | "about"
+  | "offer"
+  | "different"
+  | "customers"
+  | "problems"
+  | "voice"
+  | "avoid"
+  | "language";
+
+export type InterviewBlockId = "business" | "customers" | "voice";
+
+/** pending = not answered yet (also when the linked entry was deleted), skipped = the owner skipped it. */
+export type InterviewQuestionStatus = "pending" | "answered" | "skipped";
+
+export type InterviewQuestion = {
+  id: InterviewQuestionId;
+  block: InterviewBlockId;
+  blockName: string;
+  text: string;
+  /** A short example or nudge. */
+  hint: string;
+  /** The knowledge table the answer is saved in ("profile" | "tones" | "offers") and the entry title. */
+  table: string;
+  title: string;
+  status: InterviewQuestionStatus;
+  /** The knowledge entry holding the answer (null until answered). */
+  entryId: string | null;
+  /** Version of that entry (null until answered). Pass it back as `baseVersion` when saving an edit. */
+  version: number | null;
+  /**
+   * For a pending or skipped question: an older, not yet linked entry from the target table that could be its answer
+   * (each old entry is suggested for at most one question). Use `answer(..., fromEntryId)` to adopt it.
+   */
+  suggestion: { entryId: string; title: string; text: string; version: number } | null;
+  /** The CURRENT text of that entry (follows edits made in Knowledge), or null. */
+  answer: string | null;
+  updatedAt: string | null;
+};
+
+export type InterviewStatus = {
+  /** In asking order. */
+  questions: InterviewQuestion[];
+  answered: number;
+  skipped: number;
+  /** Not answered and not skipped. */
+  pending: number;
+  total: number;
+  /** All questions answered. The reminder shows until this is true. */
+  done: boolean;
+  /** ISO time until which the reminder is hidden, or null (not hidden / expired). */
+  reminderHiddenUntil: string | null;
+};
+
+/** A suggested answer mapped from pasted text. Not saved. */
+export type InterviewDraft = { questionId: InterviewQuestionId; text: string };
+
 export type AppInfo = {
   version: string;
   dataFolder: string;
@@ -506,6 +565,29 @@ export type GrowmosApi = {
     onStatus(listener: (status: UpdateStatus) => void): () => void;
     /** Closes GrowMos, installs the downloaded update and reopens it. */
     restart(): Promise<void>;
+  };
+  interview: {
+    /** The 8 questions with their current state. Cheap: no AI. */
+    status(): Promise<InterviewStatus>;
+    /**
+     * Saves the owner's own words (trimmed only) as a knowledge entry (new version if already answered) and
+     * returns the new status. Empty text is refused. Text equal to the current answer saves nothing. A stale `baseVersion`
+     * (the entry changed while the owner was editing) is refused with "This entry changed while you were editing ...".
+     * With `fromEntryId` (a question's `suggestion.entryId`; pass `baseVersion` = `suggestion.version`) that existing
+     * entry becomes the answer instead of a new one: linked as it is, or saved as a new version if `text` differs.
+     */
+    answer(questionId: InterviewQuestionId, text: string, baseVersion?: number, fromEntryId?: string): Promise<InterviewStatus>;
+    /** Marks a pending question skipped (an already answered question is left as it is). Returns the new status. */
+    skip(questionId: InterviewQuestionId): Promise<InterviewStatus>;
+    /**
+     * Needs an AI key. Maps a pasted About/LinkedIn text to draft answers for the questions it can fill.
+     * NOTHING is saved: the screen lets the owner edit each draft and confirm it with `answer`.
+     */
+    extract(text: string): Promise<InterviewDraft[]>;
+    /** Hides the reminder until the end of today (local time). Returns the new status. */
+    hideReminder(): Promise<InterviewStatus>;
+    /** Pushed when an answer changes, including edits/deletes of the linked entry in Knowledge. */
+    onChanged(listener: (status: InterviewStatus) => void): () => void;
   };
 };
 
