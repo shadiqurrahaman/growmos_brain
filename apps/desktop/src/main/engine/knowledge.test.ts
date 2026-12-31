@@ -40,6 +40,26 @@ async function embedAll() {
   }
 }
 
+describe("search with excluded entries", () => {
+  it("scores only the entries left, so an excluded best match does not hide the others", async () => {
+    const at = (sim: number) => new Float32Array([sim, Math.sqrt(1 - sim * sim)]);
+    const s = new KnowledgeStore(openDb(":memory:"), { model: "m", isReady: () => true, embedQuery: async () => new Float32Array([1, 0]) });
+    s.ensureStarterTables();
+    const offers = s.tableIdsByName(["offers"])[0];
+    const add = (title: string, sim: number) => {
+      const e = s.saveEntry({ tableId: offers, title, content: "text" });
+      s.storeEmbedding(e.id, e.version, "m", at(sim));
+      return e.id;
+    };
+    const near = add("near", 0.86);
+    const best = add("best", 0.9);
+    const ids = async (opts?: { excludeIds?: string[] }) => (await s.search("zzz", 10, undefined, opts)).map((h) => h.entryId);
+    expect(await ids()).toEqual([best]);
+    expect(await ids({ excludeIds: [] })).toEqual([best]);
+    expect(await ids({ excludeIds: [best] })).toEqual([near]);
+  });
+});
+
 describe("tables", () => {
   it("starts with empty profile, tones and offers tables, only once", () => {
     store.ensureStarterTables();

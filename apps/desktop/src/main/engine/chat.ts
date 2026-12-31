@@ -5,7 +5,7 @@ import type { AgentStore } from "./agents";
 import { providerOf, toUserError, type AiService } from "./ai";
 import type { Db } from "./db";
 import { UserError, type KnowledgeStore } from "./knowledge";
-import { buildSystemPrompt, NO_OWNER, type OwnerContext, type PromptKnowledge } from "./prompt";
+import { buildSystemPrompt, NO_OWNER, NO_SETUP, type OwnerContext, type PromptKnowledge, type SetupContext } from "./prompt";
 
 const MAX_MESSAGE_CHARS = 20_000;
 const HISTORY_MESSAGES = 20;
@@ -27,6 +27,7 @@ type MessageRow = {
   status: MessageStatus;
   error: string | null;
   plan_id: string | null;
+  plugin_offer: string | null;
   created_at: string;
 };
 
@@ -43,6 +44,7 @@ export function toMessage(r: MessageRow): ChatMessage {
     status: r.status,
     error: r.error,
     planId: r.plan_id ?? null,
+    pluginOffer: r.plugin_offer ?? null,
     createdAt: r.created_at,
   };
 }
@@ -52,8 +54,8 @@ export type MasterToolCall = { toolName: string; input: unknown; invalid: boolea
 /** What makes the master agent's chat different: its own prompt (team record), a planning tool, and plan handling. */
 export interface MasterHooks {
   prepare(a: { text: string; history: ModelMessage[] }): Promise<{ instructions: string; sources: ChatSource[]; tools: ToolSet }>;
-  /** Handles the tool calls of a finished turn. May return a plan id and replacement text for an empty answer. */
-  finish(a: { chatId: string; messageId: string; content: string; toolCalls: MasterToolCall[] }): { planId: string | null; content: string };
+  /** Handles the tool calls of a finished turn. May return a plan id, an offered plugin and replacement text for an empty answer. */
+  finish(a: { chatId: string; messageId: string; content: string; toolCalls: MasterToolCall[] }): { planId: string | null; pluginOffer: string | null; content: string };
 }
 
 /** Chats with agents: stored messages, grounded prompts, streamed answers, stop. */
@@ -67,6 +69,8 @@ export class ChatService {
   master: MasterHooks | null = null;
   /** The owner's profile summary for the prompt; set by the interview service. */
   ownerContext: () => OwnerContext = () => NO_OWNER;
+  /** The plugin setup answers of an agent; set by the plugin service. */
+  pluginSetup: (agentId: string) => SetupContext = () => NO_SETUP;
 
   constructor(
     private db: Db,
@@ -78,6 +82,7 @@ export class ChatService {
     db.prepare("UPDATE messages SET status = 'stopped' WHERE status = 'streaming'").run();
     const row = db.prepare("SELECT max(seq) AS s FROM messages").get() as { s: number | null };
     this.seq = row.s ?? 0;
+    agents.onArchive((agentId) => this.stopAgent(agentId));
   }
 
   list(agentId: string): Chat[] {
@@ -113,6 +118,13 @@ export class ChatService {
 
   stop(chatId: string) {
     this.running.get(chatId)?.abort();
+  }
+
+  /** Stops the answers being written in this agent's chats (the partial text is kept). */
+  stopAgent(agentId: string) {
+    for (const [chatId, controller] of this.running) {
+      if (this.chat(chatId).agentId === agentId) controller.abort();
+    }
   }
 
   hasRunning(): boolean {
@@ -176,6 +188,7 @@ export class ChatService {
     let tokensOut = 0;
     let streamError: unknown = null;
     let planId: string | null = null;
+    let pluginOffer: string | null = null;
     let lastSave = Date.now();
     try {
       const agent = this.agents.require(a.agentId);
@@ -193,14 +206,16 @@ export class ChatService {
         // Search with the previous owner message too, so "make it shorter" still finds the right knowledge.
         const previous = [...a.history].reverse().find((m) => m.role === "user");
         const query = typeof previous?.content === "string" ? `${a.text}\n${previous.content}` : a.text;
-        const hits = await this.store.search(query, KNOWLEDGE_HITS, tableIds);
+        const setup = this.pluginSetup(agent.id);
+        // Setup answers have their own block in the prompt: never twice.
+        const hits = await this.store.search(query, KNOWLEDGE_HITS, tableIds, { excludeIds: setup.entryIds });
         const knowledge: PromptKnowledge[] = [];
         for (const hit of hits) {
           const entry = this.store.getEntry(hit.entryId);
           if (entry) knowledge.push({ tableName: hit.tableName, title: entry.title, content: entry.content });
         }
         sources = hits.map((h) => ({ entryId: h.entryId, tableName: h.tableName, title: h.title }));
-        instructions = buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext());
+        instructions = buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext(), setup.text);
       }
 
       const result = streamText({
@@ -241,6 +256,7 @@ export class ChatService {
         }));
         const out = this.master.finish({ chatId: a.chatId, messageId: a.assistantId, content, toolCalls: calls });
         planId = out.planId;
+        pluginOffer = out.pluginOffer;
         content = out.content;
       }
     } catch (err) {
@@ -259,8 +275,8 @@ export class ChatService {
       error = "The AI sent back an empty answer. Try again, or choose another model.";
     }
     this.db
-      .prepare("UPDATE messages SET content = ?, status = ?, error = ?, sources = ?, tokens_in = ?, tokens_out = ?, plan_id = ? WHERE id = ?")
-      .run(content, status, error, JSON.stringify(sources), tokensIn, tokensOut, planId, a.assistantId);
+      .prepare("UPDATE messages SET content = ?, status = ?, error = ?, sources = ?, tokens_in = ?, tokens_out = ?, plan_id = ?, plugin_offer = ? WHERE id = ?")
+      .run(content, status, error, JSON.stringify(sources), tokensIn, tokensOut, planId, pluginOffer, a.assistantId);
     this.db.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").run(now(), a.chatId);
 
     const message = this.getMessage(a.assistantId)!;

@@ -17,13 +17,15 @@ export function openDb(file: string): Db {
 
 /** Runs `fn` in a transaction: everything commits together or nothing does. */
 export function tx<T>(db: Db, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
+  // Inside another transaction this becomes a savepoint, so several saves can be made all-or-nothing.
+  const nested = db.isTransaction;
+  db.exec(nested ? "SAVEPOINT nested" : "BEGIN IMMEDIATE");
   try {
     const result = fn();
-    db.exec("COMMIT");
+    db.exec(nested ? "RELEASE nested" : "COMMIT");
     return result;
   } catch (err) {
-    db.exec("ROLLBACK");
+    db.exec(nested ? "ROLLBACK TO nested; RELEASE nested" : "ROLLBACK");
     throw err;
   }
 }
@@ -218,6 +220,30 @@ export const MIGRATIONS: string[] = [
     entry_id TEXT,
     updated_at TEXT NOT NULL
   );
+  `,
+  // 6: plugins. State is computed from the linked agents; setup answer text lives only in the linked entry.
+  `
+  CREATE TABLE plugin_agents (
+    plugin_id TEXT NOT NULL,
+    agent_key TEXT NOT NULL,
+    agent_id TEXT NOT NULL UNIQUE REFERENCES agents(id) ON DELETE CASCADE,
+    plugin_version INTEGER NOT NULL,
+    -- The agent version that holds the plugin's own card (NULL: the owner's card from the start).
+    base_version INTEGER,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (plugin_id, agent_key)
+  );
+
+  CREATE TABLE plugin_answers (
+    plugin_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'answered', 'skipped')),
+    entry_id TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (plugin_id, question_id)
+  );
+
+  ALTER TABLE messages ADD COLUMN plugin_offer TEXT;
   `,
 ];
 

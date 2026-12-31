@@ -2,14 +2,14 @@ import { generateText, Output } from "ai";
 import { z } from "zod";
 import type { InterviewDraft, InterviewQuestion, InterviewQuestionId, InterviewQuestionStatus, InterviewStatus } from "@growmos/shared";
 import { providerOf, toStructuredError, type AiService } from "./ai";
+import { cleanAnswer, MAX_ANSWER_CHARS, saveAnswer } from "./answers";
 import type { Db } from "./db";
 import { TASK_EXTRACT } from "./fakeModel";
 import { BLOCK_NAMES, QUESTION_IDS, QUESTIONS, questionDef, type QuestionDef } from "./interviewQuestions";
-import { ENTRY_CONTENT_MAX, UserError, type KnowledgeStore } from "./knowledge";
+import { UserError, type KnowledgeStore } from "./knowledge";
 import { NO_OWNER, stripFences, type OwnerContext } from "./prompt";
 
-/** An answer is a knowledge entry, so it may be as long as one. */
-export const MAX_ANSWER_CHARS = ENTRY_CONTENT_MAX;
+export { MAX_ANSWER_CHARS };
 const MAX_PASTE_CHARS = 20_000;
 /** Owner summary: each answer is cut to this many characters, and the whole block to the budget. */
 const SUMMARY_LINE_CHARS = 200;
@@ -241,9 +241,7 @@ export class InterviewService {
   answer(questionId: InterviewQuestionId, text: string, baseVersion?: number, fromEntryId?: string): InterviewStatus {
     const q = questionDef(questionId);
     if (!q) throw new UserError("That question doesn't exist.");
-    const answer = typeof text === "string" ? text.trim() : "";
-    if (!answer) throw new UserError("Write your answer first, or skip this question.");
-    if (answer.length > MAX_ANSWER_CHARS) throw new UserError(`That answer is too long (max ${MAX_ANSWER_CHARS.toLocaleString()} characters).`);
+    const answer = cleanAnswer(text);
 
     const row = this.rows().get(q.id);
     const current = row?.entry_id ? this.store.getEntry(row.entry_id) : null;
@@ -253,27 +251,14 @@ export class InterviewService {
 
     this.busy = true;
     try {
-      // The entry and the answer row are written in one transaction, so a failure can never leave a duplicate behind.
-      const link = (entryId: string) => this.setRow(q.id, "answered", entryId);
-      if (current) {
-        this.store.saveEntry(
-          {
-            id: current.id,
-            tableId: current.tableId,
-            title: current.title,
-            content: answer,
-            baseVersion: baseVersion ?? current.version,
-            reason: "Profile interview",
-            by: "you",
-          },
-          link,
-        );
-      } else {
-        this.store.saveEntry(
-          { tableId: this.store.ensureSharedTable(q.table), title: q.title, content: answer, reason: "Profile interview", by: "you" },
-          link,
-        );
-      }
+      saveAnswer(this.store, {
+        current,
+        target: () => ({ tableId: this.store.ensureSharedTable(q.table), title: q.title }),
+        answer,
+        baseVersion,
+        reason: "Profile interview",
+        link: (entryId) => this.setRow(q.id, "answered", entryId),
+      });
     } finally {
       this.busy = false;
     }

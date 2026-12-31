@@ -321,12 +321,30 @@ describe("runner", () => {
     expect(() => tasks.retry(d.id)).toThrow(/failed or cancelled/);
   });
 
-  it("an agent archived while its task waits makes the task fail with a plain sentence", async () => {
+  it("archiving an agent cancels its running and waiting tasks; retry works after a restore", async () => {
     const a = writer();
     gate("Block");
     const p = plan([t("Block", a.id), t("Post", a.id)]);
     tasks.approvePlan(p.id);
     agents.setStatus(a.id, "archived");
+    release("Block");
+    await tasks.whenIdle();
+    expect(p.tasks.map((x) => tasks.get(x.id)!.status)).toEqual(["cancelled", "cancelled"]);
+    expect(p.tasks.map((x) => tasks.get(x.id)!.events.at(-1)!.text)).toEqual(["Stopped: the agent was archived", "Cancelled: the agent was archived"]);
+    agents.setStatus(a.id, "active");
+    expect(tasks.get(p.tasks[1].id)!.status).toBe("cancelled");
+    tasks.retry(p.tasks[1].id);
+    await tasks.whenIdle();
+    expect(tasks.get(p.tasks[1].id)!.status).toBe("review");
+  });
+
+  it("a queued task of an agent that is already archived fails with a plain sentence", async () => {
+    const a = writer();
+    gate("Block");
+    const p = plan([t("Block", a.id), t("Post", a.id)]);
+    tasks.approvePlan(p.id);
+    // Data saved before archiving cancelled tasks: the status changes with no listener.
+    db.prepare("UPDATE agents SET status = 'archived' WHERE id = ?").run(a.id);
     release("Block");
     await tasks.whenIdle();
     expect(tasks.get(p.tasks[1].id)).toMatchObject({ status: "failed", error: "This agent is archived. Restore it to run the task." });

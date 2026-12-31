@@ -78,7 +78,14 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
     },
     doStream: async (options) => {
       const { system, lastUser } = promptParts(options);
-      if (system.includes(MASTER_INTRO) && /\bplan\b/i.test(lastUser)) return planStream(system, lastUser, delayMs);
+      if (system.includes(MASTER_INTRO)) {
+        const plan = /\bplan\b/i.test(lastUser);
+        const wanted = /\benable\s+(?:the\s+)?(content writer|video script|outreach|whatsapp)\b/i.exec(lastUser)?.[1];
+        const calls: FakeCall[] = [];
+        if (plan) calls.push({ name: "propose_plan", input: planInput(system, lastUser) });
+        if (wanted) calls.push({ name: "offer_plugin", input: { pluginId: wanted.toLowerCase().replace(/ /g, "-"), reason: "It covers this work." } });
+        if (calls.length) return toolStream(plan ? "Here is a plan for you to approve. " : "A plugin can do this. ", calls, delayMs);
+      }
       const titles = [...system.matchAll(/^### \[[^\]]*\] (.+)$/gm)].map((m) => m[1]);
       let reply =
         `Fake reply to: "${lastUser.trim().slice(0, 200)}".` +
@@ -91,6 +98,9 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
         const feedback = /^Owner feedback: (.+)$/m.exec(lastUser)?.[1];
         reply = `Fake result for task "${title.slice(0, 120)}".` + (feedback ? ` Revised after feedback: ${feedback.slice(0, 200)}` : "");
       }
+      // Proves the plugin setup answers reached the prompt (chat and task runs).
+      const setup = /<plugin-setup>\n([\s\S]*?)\n<\/plugin-setup>/.exec(system)?.[1];
+      if (setup) reply += ` I know the setup: ${[...setup.matchAll(/^- ([^:]+):/gm)].map((m) => m[1]).join(", ")}.`;
       const chunks = reply.match(/\S+\s*/g) ?? [reply];
       const signal = options.abortSignal;
       let i = 0;
@@ -121,11 +131,13 @@ export function createFakeModel(delayMs = Number(process.env.GROWMOS_FAKE_AI_DEL
   });
 }
 
+type FakeCall = { name: string; input: unknown };
+
 /**
- * The master's answer to a message containing "plan": a sentence, then a propose_plan tool call with
- * one task for the first existing agent (if any) and one task that no agent fits (needs_agent).
+ * For a message containing "plan": a propose_plan call with one task for the first existing agent (if any) and one
+ * task that no agent fits (needs_agent).
  */
-async function planStream(system: string, lastUser: string, delayMs: number) {
+function planInput(system: string, lastUser: string) {
   const agentId = /\(id: ([0-9a-f-]{36})\)/.exec(system)?.[1] ?? null;
   // "new agent" in the message: different titles and a different suggested agent ("Story Planner").
   const fresh = /new agent/i.test(lastUser);
@@ -142,7 +154,11 @@ async function planStream(system: string, lastUser: string, delayMs: number) {
       },
     ],
   };
-  const text = "Here is a plan for you to approve. ";
+  return input;
+}
+
+/** The master's answer with tool calls: a sentence, then the calls. */
+async function toolStream(text: string, calls: FakeCall[], delayMs: number) {
   const chunks = text.match(/\S+\s*/g) ?? [text];
   let i = 0;
   const stream = new ReadableStream<LanguageModelV4StreamPart>({
@@ -156,7 +172,7 @@ async function planStream(system: string, lastUser: string, delayMs: number) {
         controller.enqueue({ type: "text-delta", id: "t", delta: chunks[i++] });
       } else {
         controller.enqueue({ type: "text-end", id: "t" });
-        controller.enqueue({ type: "tool-call", toolCallId: "plan-1", toolName: "propose_plan", input: JSON.stringify(input) });
+        calls.forEach((c, n) => controller.enqueue({ type: "tool-call", toolCallId: `call-${n + 1}`, toolName: c.name, input: JSON.stringify(c.input) }));
         controller.enqueue({ type: "finish", usage: usage(50, 80), finishReason: { unified: "tool-calls", raw: "tool_calls" } });
         controller.close();
       }

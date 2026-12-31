@@ -19,10 +19,10 @@ Tick each box as you go. If something looks different from what's written here, 
 1. Look at **Home**. Click **Home** in the left menu if you are somewhere else.
    - [ ] Four tiles at the top: **Agents**, **Working**, **Ready for review**, **Waiting for you**.
    - [ ] **Agents** shows the number of agents you have.
-   - [ ] A small button **Setup 3/5** (or similar) at the top right. If all setup steps are done, the button is not there. That is fine.
+   - [ ] A small button **Setup 2/3** (or similar) at the top right. If all setup steps are done, the button is not there. That is fine.
    - [ ] A big chat area. It says **What should the team do?** and the message box says **Ask your team…**.
-2. If you see **Setup …/5**, click it.
-   - [ ] A short list: **Add your profile**, **Add your tone of voice**, **Add your offers**, **Add AI key**, **Create your first agent**. Done steps have a green tick.
+2. If you see **Setup …/3**, click it.
+   - [ ] A short list: **Profile** with a number (for example **Profile 0/8**), **Add AI key**, **Create your first agent**. Done steps have a green tick.
    - [ ] **Add AI key** has a green tick. If not, go to **Settings**, paste your Google Gemini key, click **Save key**, then **Test**, and come back.
 3. Press **Esc** to close the list.
 
@@ -200,7 +200,7 @@ To see all three kinds of items, set up one of each first.
 - **This plan was already approved or rejected.** The plan was handled already. Reload the page by clicking another menu item and back.
 - **Write what should change first.** Type your feedback before clicking **Send**.
 - **Give this task an agent first.** A task has no agent. Open it and pick one in **Pick an agent**, then click **Assign**.
-- **This agent is archived. Restore it to run the task.** Restore the agent on the **Agents** page.
+- **This agent is archived. Restore it to run the task.** On the **Agents** page, click **Archived** under the cards, then **Restore**.
 - **Only a failed or cancelled task can be retried.** The task already moved on.
 - **Add your Google Gemini key in Settings.** Go to **Settings** and save your key.
 - **Your AI credit has run out**, **The AI service is busy** or **Can't reach the AI service**: see "If something goes wrong" in guide 3.

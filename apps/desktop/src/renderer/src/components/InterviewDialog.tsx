@@ -21,20 +21,22 @@ import {
 } from "@fluentui/react-icons";
 import type { InterviewDraft, InterviewQuestion, InterviewQuestionId, InterviewStatus } from "@growmos/shared";
 import { useEffect, useRef, useState } from "react";
+import { useDrafts } from "./drafts";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useInterview } from "./interview";
 import { errorText, useNotify } from "./notify";
+import { ignoreRepeatClick } from "./plugins";
 
 // An existing Knowledge entry the engine suggests for a question nobody has answered yet.
 const suggestionOf = (q: InterviewQuestion | undefined) => (q && !q.answer ? q.suggestion : null);
 const startText = (q: InterviewQuestion | undefined) => q?.answer ?? suggestionOf(q)?.text ?? "";
 
+const versionOf = (q: InterviewQuestion | undefined) => suggestionOf(q)?.version ?? q?.version ?? undefined;
+
 // A stale edit is refused when the version moved on. Keeping a suggestion adopts the old entry (no duplicate).
-const saveAnswer = (q: InterviewQuestion, text: string) => {
+const saveAnswer = (q: InterviewQuestion, text: string, base = versionOf(q)) => {
   const sug = suggestionOf(q);
-  return sug
-    ? window.growmos.interview.answer(q.id, text, sug.version, sug.entryId)
-    : window.growmos.interview.answer(q.id, text, q.version ?? undefined);
+  return sug ? window.growmos.interview.answer(q.id, text, base, sug.entryId) : window.growmos.interview.answer(q.id, text, base);
 };
 
 const useStyles = makeStyles({
@@ -130,16 +132,17 @@ function Body({
   });
   const [mode, setMode] = useState<Mode>(start.mode);
   const [idx, setIdx] = useState(start.idx);
-  const [text, setText] = useState(() => startText(qs[start.idx]));
-  const [busy, setBusy] = useState(false);
+  // Typed but not saved, per question (the pasted drafts below are separate).
+  const { drafts: typed, type, drop, run: runDraft, busy: savingNow, saving } = useDrafts(notify);
+  const [working, setWorking] = useState(false);
+  const busy = savingNow || working;
   // Editing from the review returns to it instead of walking on through the questions.
   const [fromReview, setFromReview] = useState(false);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [pasted, setPasted] = useState("");
   const [drafts, setDrafts] = useState<(InterviewDraft & { checked: boolean })[]>([]);
   const area = useRef<HTMLTextAreaElement>(null);
-  const latest = useRef(status);
-  latest.current = status;
+  const title = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     window.growmos.ai
@@ -148,17 +151,16 @@ function Body({
       .catch(() => setHasKey(false));
   }, []);
 
+  // Every view change moves the focus, so it never stays on a button that is gone (Esc would stop working).
   useEffect(() => {
-    if (mode === "ask" || mode === "paste") {
-      const t = setTimeout(() => area.current?.focus(), 60);
-      return () => clearTimeout(t);
-    }
+    const t = setTimeout(() => (area.current ?? title.current)?.focus(), 60);
+    return () => clearTimeout(t);
   }, [mode, idx]);
 
   const q = qs[idx];
+  const text = (q && typed[q.id]?.text) ?? startText(q);
   const goAsk = (i: number, review = false) => {
     setIdx(i);
-    setText(startText(qs[i]));
     setFromReview(review);
     setMode("ask");
   };
@@ -169,38 +171,39 @@ function Body({
     } else goAsk(idx + 1);
   };
 
+  const run = (x: InterviewQuestion, fn: () => Promise<unknown>) =>
+    runDraft(x.id, fn, async () => versionOf((await window.growmos.interview.status()).questions.find((y) => y.id === x.id)));
+
   async function next() {
     const t = text.trim();
-    if (!q || !t || busy) return;
-    setBusy(true);
-    try {
-      if (t !== (q.answer ?? "")) await saveAnswer(q, t);
-      advance();
-    } catch (err) {
-      notify(errorText(err), "error");
-      // A stale edit is refused: show the current answer instead.
-      setText(startText(latest.current.questions[idx]));
-    } finally {
-      setBusy(false);
-    }
+    if (!q || !t || saving.current) return;
+    // Next confirms what is shown, also an untouched suggestion.
+    const save = async () => {
+      if (t !== (q.answer ?? "")) await saveAnswer(q, t, typed[q.id] ? typed[q.id].base : versionOf(q));
+    };
+    if (await run(q, save)) advance();
   }
 
   async function skip() {
-    if (!q || busy) return;
-    setBusy(true);
-    try {
-      await window.growmos.interview.skip(q.id);
-      advance();
-    } catch (err) {
-      notify(errorText(err), "error");
-    } finally {
-      setBusy(false);
+    if (!q || saving.current) return;
+    if (await run(q, () => window.growmos.interview.skip(q.id))) advance();
+  }
+
+  /** Finish later, Esc, Done: what was typed is saved first. An untouched suggestion or a pasted draft is not. */
+  async function close() {
+    if (saving.current) return;
+    for (const [i, x] of qs.entries()) {
+      const draft = typed[x.id];
+      const t = draft?.text.trim();
+      if (!t || t === startText(x).trim()) continue;
+      if (!(await run(x, () => saveAnswer(x, t, draft.base)))) return goAsk(i, fromReview || i !== idx);
     }
+    onClose();
   }
 
   async function read() {
     if (busy) return;
-    setBusy(true);
+    setWorking(true);
     try {
       const found = await window.growmos.interview.extract(pasted);
       if (found.length === 0) {
@@ -213,19 +216,21 @@ function Body({
     } catch (err) {
       notify(errorText(err), "error");
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
   async function saveDrafts() {
     const chosen = drafts.filter((d) => d.checked && d.text.trim());
     if (chosen.length === 0 || busy) return;
-    setBusy(true);
+    setWorking(true);
     let saved = 0;
     try {
       for (const d of chosen) {
         const dq = qs.find((x) => x.id === d.questionId);
         if (dq) await saveAnswer(dq, d.text.trim());
+        // The pasted answer replaces anything typed for this question.
+        drop(d.questionId);
         saved++;
       }
       notify(saved === 1 ? "1 answer saved" : `${saved} answers saved`);
@@ -234,7 +239,7 @@ function Body({
     } catch (err) {
       notify(errorText(err), "error");
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
@@ -244,8 +249,8 @@ function Body({
         size="small"
         appearance="subtle"
         icon={<ClipboardPaste20Regular />}
-        disabledFocusable={hasKey !== true}
-        onClick={() => hasKey === true && setMode("paste")}
+        disabledFocusable={hasKey !== true || busy}
+        onClick={() => hasKey === true && !busy && setMode("paste")}
       >
         Paste instead
       </Button>
@@ -253,14 +258,20 @@ function Body({
   );
 
   const finishLater = (
-    <Button appearance="subtle" onClick={onClose}>
+    <Button appearance="subtle" disabledFocusable={busy} onClick={() => void close()}>
       Finish later
     </Button>
   );
 
   return (
-    <Dialog open onOpenChange={(_, d) => !d.open && onClose()}>
-      <DialogSurface className={s.surface} aria-label="Profile interview">
+    <Dialog
+      open
+      onOpenChange={(_, d) => {
+        // A click outside must not throw the typing away.
+        if (!d.open && d.type !== "backdropClick") void close();
+      }}
+    >
+      <DialogSurface className={s.surface} aria-label="Profile interview" onClickCapture={ignoreRepeatClick}>
         <DialogBody className={s.body}>
           <div className={s.head}>
             <div className={s.headMain}>
@@ -275,7 +286,7 @@ function Body({
                   <ProgressBar value={(idx + 1) / qs.length} aria-label="Progress" />
                 </>
               ) : (
-                <Text weight="semibold" size={400}>
+                <Text ref={title} tabIndex={-1} weight="semibold" size={400}>
                   {mode === "review" ? "Your profile" : "Paste instead"}
                 </Text>
               )}
@@ -303,7 +314,8 @@ function Body({
                   resize="vertical"
                   placeholder={q.hint}
                   value={text}
-                  onChange={(_, d) => setText(d.value)}
+                  readOnly={busy}
+                  onChange={(_, d) => type(q.id, d.value, versionOf(q))}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                       e.preventDefault();
@@ -313,12 +325,12 @@ function Body({
                 />
               </div>
               <div className={s.foot}>
-                <Button icon={<ArrowLeft20Regular />} disabled={idx === 0 || fromReview} onClick={() => goAsk(idx - 1)}>
+                <Button icon={<ArrowLeft20Regular />} disabled={idx === 0 || fromReview} disabledFocusable={busy} onClick={() => goAsk(idx - 1)}>
                   Back
                 </Button>
                 {finishLater}
                 <span className={s.grow} />
-                <Button onClick={() => void skip()} disabled={busy}>
+                <Button onClick={() => void skip()} disabledFocusable={busy}>
                   Skip
                 </Button>
                 <Tooltip content="Ctrl+Enter" relationship="description">
@@ -435,7 +447,7 @@ function Body({
               </div>
               <div className={s.foot}>
                 <span className={s.grow} />
-                <Button appearance="primary" onClick={onClose}>
+                <Button appearance="primary" onClick={() => void close()}>
                   Done
                 </Button>
               </div>

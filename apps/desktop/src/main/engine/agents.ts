@@ -54,6 +54,34 @@ type AgentRow = {
 export class AgentStore {
   constructor(private db: Db, private store: KnowledgeStore) {}
 
+  /** Runs inside the creating transaction for an agent made from a template (the plugin service links it). */
+  onTemplateCreate: (agentId: string, templateId: string) => void = () => {};
+  /** Runs when an archived agent becomes active again, before the change listeners. */
+  onRestore: (agentId: string) => void = () => {};
+  private archiveListeners: ((agentId: string, why: string) => void)[] = [];
+
+  /** Calls `fn` when an agent is archived, so its work stops whichever way that happened. */
+  onArchive(fn: (agentId: string, why: string) => void) {
+    this.archiveListeners.push(fn);
+  }
+
+  private changeListeners: ((agentId: string) => void)[] = [];
+
+  /** Calls `fn` after an agent is created, edited, archived or restored. */
+  onChange(fn: (agentId: string) => void) {
+    this.changeListeners.push(fn);
+  }
+
+  private notify(agentId: string) {
+    for (const fn of this.changeListeners) {
+      try {
+        fn(agentId);
+      } catch (err) {
+        console.error("[agents] listener failed", err);
+      }
+    }
+  }
+
   templates(): AgentTemplate[] {
     return TEMPLATES;
   }
@@ -107,7 +135,8 @@ export class AgentStore {
     return this.require(id);
   }
 
-  create(input: { name: string; template?: string; card?: Partial<RoleCard> }): Agent {
+  /** `inTx` runs inside the creating transaction, in place of the template hook. */
+  create(input: { name: string; template?: string; card?: Partial<RoleCard> }, inTx?: (agentId: string) => void): Agent {
     const name = text(input.name, "The name", LIMITS.name, true);
     let start: Partial<RoleCard> = {};
     if (input.template) {
@@ -139,7 +168,10 @@ export class AgentStore {
       this.db
         .prepare("INSERT INTO chats (id, agent_id, title, created_at, updated_at) VALUES (?, ?, 'New chat', ?, ?)")
         .run(chatId, id, at, at);
+      if (inTx) inTx(id);
+      else if (input.template) this.onTemplateCreate(id, input.template);
     });
+    this.notify(id);
     return this.require(id);
   }
 
@@ -187,10 +219,15 @@ export class AgentStore {
     return this.saveVersion(current, old.name, old.card, "rollback", `Restored version ${version}`);
   }
 
-  setStatus(id: string, status: AgentStatus): Agent {
-    if (this.require(id).kind === "master") throw new UserError("The master agent can't be archived.");
+  /** Archiving stops the agent's tasks and answers; `why` goes into the task log. */
+  setStatus(id: string, status: AgentStatus, why = "the agent was archived"): Agent {
+    const before = this.require(id);
+    if (before.kind === "master") throw new UserError("The master agent can't be archived.");
     if (status !== "active" && status !== "archived") throw new UserError("Choose active or archived.");
     this.db.prepare("UPDATE agents SET status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
+    if (status === "archived") for (const fn of this.archiveListeners) fn(id, why);
+    else if (before.status === "archived") this.onRestore(id);
+    this.notify(id);
     return this.require(id);
   }
 
@@ -203,6 +240,7 @@ export class AgentStore {
       this.db.prepare("UPDATE agents SET name = ?, version = ?, updated_at = ? WHERE id = ?").run(name, version, at, current.id);
       this.addVersion(current.id, version, name, card, by, reason, at);
     });
+    this.notify(current.id);
     return this.require(current.id);
   }
 

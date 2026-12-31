@@ -22,6 +22,7 @@ import { ChatTab } from "../components/ChatTab";
 import { HistoryTab } from "../components/HistoryTab";
 import { errorText, useNotify } from "../components/notify";
 import { RoleCardTab } from "../components/RoleCardTab";
+import { StopAgentDialog } from "../components/StopAgentDialog";
 
 const useStyles = makeStyles({
   page: { display: "flex", flexDirection: "column", gap: "14px" },
@@ -77,14 +78,38 @@ export function AgentPage({
 
   const changed = useCallback((a: Agent) => setAgent(a), []);
 
+  // Asking "Archive?": how many queued and working tasks would stop (kept live while asking), else null.
+  const [stopping, setStopping] = useState<number | null>(null);
+  const [archiving, setArchiving] = useState(false);
+  const countOpen = useCallback(
+    () => window.growmos.tasks.list({ agentId, status: ["queued", "working"] }).then((l) => l.length),
+    [agentId],
+  );
+  const asking = stopping !== null;
+  useEffect(() => {
+    if (!asking) return;
+    return window.growmos.tasks.onEvent(() => {
+      void countOpen()
+        .then((n) => setStopping((v) => (v === null ? v : n)))
+        .catch(() => {});
+    });
+  }, [asking, countOpen]);
+
+  const askArchive = () =>
+    void countOpen()
+      .then(setStopping)
+      .catch((err: unknown) => notify(errorText(err), "error"));
+
   async function archive() {
-    if (!agent || !window.confirm(`Archive "${agent.name}"?`)) return;
+    if (!agent) return;
+    setArchiving(true);
     try {
       await window.growmos.agents.setStatus(agent.id, "archived");
       notify("Agent archived");
       back();
     } catch (err) {
       notify(errorText(err), "error");
+      setArchiving(false);
     }
   }
 
@@ -135,7 +160,7 @@ export function AgentPage({
           </MenuTrigger>
           <MenuPopover>
             <MenuList>
-              <MenuItem icon={<Archive20Regular />} onClick={() => void archive()}>
+              <MenuItem icon={<Archive20Regular />} onClick={askArchive}>
                 Archive
               </MenuItem>
             </MenuList>
@@ -156,6 +181,17 @@ export function AgentPage({
       {tab === "card" && <RoleCardTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
       {tab === "history" && <HistoryTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
       </ErrorBoundary>
+
+      {stopping !== null && (
+        <StopAgentDialog
+          title={`Archive ${agent.name}?`}
+          action="Archive"
+          openTasks={stopping}
+          busy={archiving}
+          onCancel={() => setStopping(null)}
+          onConfirm={() => void archive()}
+        />
+      )}
     </div>
   );
 }

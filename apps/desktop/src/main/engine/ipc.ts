@@ -8,6 +8,7 @@ import type { EmbeddingService } from "./embeddings";
 import type { InterviewService } from "./interview";
 import { UserError, type KnowledgeStore } from "./knowledge";
 import type { MasterService } from "./master";
+import type { PluginService } from "./plugins/service";
 import type { SuggestionService } from "./suggestions";
 import type { TaskService } from "./tasks";
 
@@ -23,13 +24,14 @@ export function registerIpc(opts: {
   master: MasterService;
   tasks: TaskService;
   interview: InterviewService;
+  plugins: PluginService;
   ai: AiService;
   embeddings: EmbeddingService;
   info: AppInfo;
   updater: Updater;
   getWindow: () => BrowserWindow | null;
 }) {
-  const { store, embeddings, info, agents, chats, suggestions, ai, master, tasks, interview } = opts;
+  const { store, embeddings, info, agents, chats, suggestions, ai, master, tasks, interview, plugins } = opts;
 
   const handle = (channel: string, fn: (...args: any[]) => unknown) => {
     ipcMain.handle(channel, async (_event, ...args) => {
@@ -121,6 +123,13 @@ export function registerIpc(opts: {
   handle("interview:extract", (text) => interview.extract(text));
   handle("interview:hideReminder", () => interview.hideReminder());
   interview.onChanged = (status) => opts.getWindow()?.webContents.send("interview:changed", status);
+
+  handle("plugins:list", () => plugins.list());
+  handle("plugins:enable", (id) => plugins.enable(id));
+  handle("plugins:disable", (id) => plugins.disable(id));
+  handle("plugins:answer", (id, questionId, text, baseVersion) => plugins.answer(id, questionId, text, baseVersion));
+  handle("plugins:skip", (id, questionId) => plugins.skip(id, questionId));
+  plugins.onChanged = (list) => opts.getWindow()?.webContents.send("plugins:changed", list);
 
   handle("embeddings:status",() => embeddings.getStatus());
   embeddings.onStatus((status) => opts.getWindow()?.webContents.send("embeddings:status", status));

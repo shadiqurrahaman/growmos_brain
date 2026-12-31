@@ -18,7 +18,7 @@ Tick each box as you go. If something looks different from what's written here, 
 2. Double-click **`start-growmos.cmd`**. (The installer is for other PCs. Use this file here.)
    - [ ] A black window opens. The first time can take a few minutes.
 3. Wait for the GrowMos window.
-   - [ ] The menu on the left has: Home, Agents, Tasks, Approvals, Knowledge, Files, Usage, Settings.
+   - [ ] The menu on the left has: Home, Agents, Plugins, Tasks, Approvals, Knowledge, Files, Usage, Settings.
    - [ ] The status at the top shows **Search ready**. If it shows **Setting up …%**, wait until it is ready.
 
 **Leave the black window open** while you test.
@@ -139,7 +139,7 @@ Tick each box as you go. If something looks different from what's written here, 
 
 42. Click **Home**.
     - [ ] The box **Agents** shows **2**.
-    - [ ] In **Get started**, **Add AI key** and **Create your first agent** have green ticks.
+    - [ ] Click the **Setup …** button at the top right (if it is there): **Add AI key** and **Create your first agent** have green ticks. Press **Esc**.
     - [ ] **Waiting for you** shows **0**.
 
 ## Part J: Safety checks

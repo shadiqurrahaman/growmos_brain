@@ -38,6 +38,7 @@ Tick each box as you go. If something looks different from what's written here, 
    - [ ] You are on question 3 and your text is still in the box.
 8. Click **Finish later**.
    - [ ] The window closes.
+   - Anything typed but not yet saved is kept: **Finish later** (or **Esc**) saves it. Clicking outside the window does nothing.
 
 ## Part C: An old entry as a starting point
 

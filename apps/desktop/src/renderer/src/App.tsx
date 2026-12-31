@@ -6,6 +6,7 @@ import {
   Database24Regular,
   Folder24Regular,
   Home24Regular,
+  PuzzlePiece24Regular,
   Settings24Regular,
   TaskListLtr24Regular,
 } from "@fluentui/react-icons";
@@ -16,6 +17,8 @@ import { InterviewDialog } from "./components/InterviewDialog";
 import { onOpenInterview } from "./components/interview";
 import { useNotify } from "./components/notify";
 import { NewAgentDialog } from "./components/NewAgentDialog";
+import { onOpenAgentPage, onOpenPluginSetup, type SetupRequest } from "./components/plugins";
+import { PluginSetupDialog } from "./components/PluginSetupDialog";
 import { AgentPage } from "./pages/AgentPage";
 import { AgentsPage } from "./pages/AgentsPage";
 import { ApprovalsPage } from "./pages/ApprovalsPage";
@@ -25,13 +28,15 @@ import { WAITING_CHANGED } from "./components/waiting";
 import { FilesPage } from "./pages/FilesPage";
 import { HomePage } from "./pages/HomePage";
 import { KnowledgePage } from "./pages/KnowledgePage";
+import { PluginsPage } from "./pages/PluginsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
-export type PageId = "home" | "agents" | "tasks" | "approvals" | "knowledge" | "files" | "usage" | "settings";
+export type PageId = "home" | "agents" | "plugins" | "tasks" | "approvals" | "knowledge" | "files" | "usage" | "settings";
 
 const NAV: { id: PageId; label: string; icon: ReactElement }[] = [
   { id: "home", label: "Home", icon: <Home24Regular /> },
   { id: "agents", label: "Agents", icon: <Bot24Regular /> },
+  { id: "plugins", label: "Plugins", icon: <PuzzlePiece24Regular /> },
   { id: "tasks", label: "Tasks", icon: <TaskListLtr24Regular /> },
   { id: "approvals", label: "Approvals", icon: <CheckmarkCircle24Regular /> },
   { id: "knowledge", label: "Knowledge", icon: <Database24Regular /> },
@@ -134,6 +139,23 @@ export function App() {
   // The profile interview dialog: closed (undefined) or open on a question / the paste view / the first open question (null).
   const [interview, setInterview] = useState<InterviewQuestionId | "paste" | null | undefined>(undefined);
   useEffect(() => onOpenInterview(setInterview), []);
+  // The plugin setup dialog, and "Open agent" from plugin tiles, cards and that dialog.
+  const [setup, setSetup] = useState<SetupRequest | null>(null);
+  useEffect(() => onOpenPluginSetup(setSetup), []);
+  const closeSetup = () => {
+    const from = setup?.returnTo;
+    setSetup(null);
+    // After the dialog is gone, so it does not take the focus back.
+    if (from) setTimeout(() => from.querySelector<HTMLElement>("[data-plugin-open]")?.focus(), 50);
+  };
+  useEffect(
+    () =>
+      onOpenAgentPage((id) => {
+        setAgentId(id);
+        setPage("agents");
+      }),
+    [],
+  );
   const [query, setQuery] = useState("");
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -269,11 +291,12 @@ export function App() {
           {page === "files" && <FilesPage />}
           {page === "settings" && <SettingsPage embedding={embedding} toasterId={toasterId} />}
           {page === "agents" && !agentId && (
-            <AgentsPage openAgent={setAgentId} newAgent={(initial) => setNewAgent({ initial: initial ?? null })} />
+            <AgentsPage toasterId={toasterId} openAgent={setAgentId} newAgent={(initial) => setNewAgent({ initial: initial ?? null })} />
           )}
           {page === "agents" && agentId && (
             <AgentPage key={agentId} agentId={agentId} toasterId={toasterId} go={go} goTasks={goTasks} back={() => setAgentId(null)} />
           )}
+          {page === "plugins" && <PluginsPage toasterId={toasterId} />}
           {page === "approvals" && <ApprovalsPage toasterId={toasterId} />}
           {page === "tasks" && (
             <TasksPage
@@ -306,6 +329,7 @@ export function App() {
       {interview !== undefined && (
         <InterviewDialog at={interview} toasterId={toasterId} onClose={() => setInterview(undefined)} />
       )}
+      {setup && <PluginSetupDialog key={setup.pluginId} pluginId={setup.pluginId} toasterId={toasterId} onClose={closeSetup} />}
       <Toaster toasterId={toasterId} position="bottom-end" />
     </div>
   );

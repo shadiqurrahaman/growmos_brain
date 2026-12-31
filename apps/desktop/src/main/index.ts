@@ -10,6 +10,7 @@ import { registerIpc } from "./engine/ipc";
 import { InterviewService } from "./engine/interview";
 import { KnowledgeStore } from "./engine/knowledge";
 import { MasterService } from "./engine/master";
+import { PluginService } from "./engine/plugins/service";
 import { SecretStore } from "./engine/secrets";
 import { SuggestionService } from "./engine/suggestions";
 import { TaskService } from "./engine/tasks";
@@ -86,6 +87,9 @@ async function start() {
   // The owner's profile summary goes into every agent's and the master's prompt.
   const interview = new InterviewService(db, store, ai);
   interview.wire(chats, tasks, master);
+  // Plugins: setup answers go into their agents' prompts, the catalog into the master's.
+  const plugins = new PluginService(db, store, agents, tasks);
+  plugins.wire(chats, tasks, master);
 
   const updater = new Updater(() => (quitting = true), {
     isPackaged: app.isPackaged,
@@ -100,6 +104,7 @@ async function start() {
     master,
     tasks,
     interview,
+    plugins,
     ai,
     embeddings,
     info: { version: app.getVersion(), dataFolder, filesFolder },
@@ -107,6 +112,7 @@ async function start() {
     getWindow: () => win,
   });
 
+  plugins.start(); // existing template agents become their plugin's agent
   tasks.start(); // agents pick up approved tasks (and unfinished ones from last time)
   updater.start(); // checks for updates when installed (does nothing in dev)
 

@@ -401,15 +401,18 @@ export class KnowledgeStore {
    * Finds entries by meaning (embeddings) and by words, and blends both.
    * Works with words alone while the embedding model is still loading.
    * `tableIds` limits the search to those tables (agents only read their allowed tables); an empty list finds nothing.
+   * `excludeIds` are left out before anything is scored: removing them afterwards would also lose the entries that
+   * a very close excluded one pushed under the relative cut-off.
    */
-  async search(query: string, limit = 10, tableIds?: string[]): Promise<SearchHit[]> {
+  async search(query: string, limit = 10, tableIds?: string[], opts: { excludeIds?: string[] } = {}): Promise<SearchHit[]> {
     const q = query.trim().slice(0, 300);
     if (!q) return [];
     const words = tokenize(q);
     if (tableIds && tableIds.length === 0) return [];
     const filter = tableIds ? ` AND e.table_id IN (${tableIds.map(() => "?").join(",")})` : "";
 
-    const rows = this.db
+    const excluded = new Set(opts.excludeIds);
+    const all = this.db
       .prepare(
         `SELECT e.id, e.table_id, e.title, e.content, e.embedding, e.embedding_model, t.name AS table_name
          FROM kb_entries e JOIN kb_tables t ON t.id = e.table_id WHERE e.deleted = 0${filter}`,
@@ -423,6 +426,7 @@ export class KnowledgeStore {
       embedding_model: string | null;
       table_name: string;
     }[];
+    const rows = all.filter((r) => !excluded.has(r.id));
 
     let queryVector: Float32Array | null = null;
     if (this.embedder?.isReady()) {

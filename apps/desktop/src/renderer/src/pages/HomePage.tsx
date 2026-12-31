@@ -153,6 +153,9 @@ export function HomePage({
     loadCounts();
   }, [notify, loadCounts]);
 
+  // Turning a plugin on or off adds or removes agents.
+  useEffect(() => window.growmos.plugins.onChanged(() => loadAgents()), [loadAgents]);
+
   useEffect(() => {
     const off = window.growmos.tasks.onEvent(() => loadCounts());
     window.addEventListener(WAITING_CHANGED, loadCounts);

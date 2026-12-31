@@ -19,7 +19,7 @@ import { providerOf, toUserError, type AiService } from "./ai";
 import { tx, type Db } from "./db";
 import { TASK_RUN } from "./fakeModel";
 import { UserError, type KnowledgeStore } from "./knowledge";
-import { buildSystemPrompt, NO_OWNER, stripFences, type OwnerContext, type PromptKnowledge } from "./prompt";
+import { buildSystemPrompt, NO_OWNER, NO_SETUP, stripFences, type OwnerContext, type PromptKnowledge, type SetupContext } from "./prompt";
 
 /** At most this many tasks run at once, and only one per agent. */
 export const MAX_RUNNING = 2;
@@ -108,13 +108,31 @@ export class TaskService {
   private stopping = false;
   /** The owner's profile summary for the prompt; set by the interview service. */
   ownerContext: () => OwnerContext = () => NO_OWNER;
+  /** The plugin setup answers of an agent; set by the plugin service. */
+  pluginSetup: (agentId: string) => SetupContext = () => NO_SETUP;
+  private taskListeners: (() => void)[] = [];
+
+  /** Calls `fn` after a task changes (besides onEvent, which feeds the window). */
+  onTaskChange(fn: () => void) {
+    this.taskListeners.push(fn);
+  }
 
   constructor(
     private db: Db,
     private agents: AgentStore,
     private store: KnowledgeStore,
     private ai: AiService,
-  ) {}
+  ) {
+    agents.onArchive((agentId, why) => this.cancelAgentWork(agentId, why));
+  }
+
+  /** Cancels an archived agent's queued and working tasks (retry works after a restore). Results in review stay. */
+  private cancelAgentWork(agentId: string, why: string) {
+    // Waiting tasks first, so nothing starts in the place of the one being stopped.
+    for (const status of ["queued", "working"] as const) {
+      for (const t of this.list({ agentId, status })) this.cancel(t.id, `${status === "working" ? "Stopped" : "Cancelled"}: ${why}`);
+    }
+  }
 
   /** Start-up: tasks that were working when the app closed go back to the queue, then the runner starts. */
   start() {
@@ -339,6 +357,10 @@ export class TaskService {
     if (row.status !== "review") throw new UserError("This task isn't waiting for your review.");
     const text = cut(feedback, LIMITS.feedback);
     if (!text) throw new UserError("Write what should change first.");
+    // Queuing it would only make it fail and lose the result that waits for review.
+    if (row.agent_id && this.agents.get(row.agent_id)?.status === "archived") {
+      throw new UserError("This agent is turned off. Turn it on or restore it, then send the task back.");
+    }
     this.db.prepare("UPDATE tasks SET feedback = ? WHERE id = ?").run(text, id);
     this.setStatus(id, "queued");
     this.log(id, "sent_back", `Sent back: ${text.slice(0, 200)}`);
@@ -351,6 +373,9 @@ export class TaskService {
     const row = this.requireTask(id);
     if (row.status !== "failed" && row.status !== "cancelled") throw new UserError("Only a failed or cancelled task can be retried.");
     if (!row.agent_id) throw new UserError("Give this task an agent first.");
+    if (this.agents.get(row.agent_id)?.status === "archived") {
+      throw new UserError("This agent is turned off. Turn it on or restore it, then try the task again.");
+    }
     if (this.planStatus(row.plan_id) !== "approved") throw new UserError("Approve the plan first.");
     this.db.prepare("UPDATE tasks SET error = NULL WHERE id = ?").run(id);
     this.setStatus(id, "queued");
@@ -360,12 +385,13 @@ export class TaskService {
     return toTask(this.requireTask(id));
   }
 
-  cancel(id: string): Task {
+  /** `why` replaces the line in the update log. */
+  cancel(id: string, why?: string): Task {
     const row = this.requireTask(id);
     if (!["queued", "working", "needs_agent"].includes(row.status)) throw new UserError("This task can't be cancelled now.");
     const wasRunning = this.running.get(id);
     this.setStatus(id, "cancelled", { finished: true });
-    this.log(id, "cancelled", wasRunning ? "Stopped by you" : "Cancelled by you");
+    this.log(id, "cancelled", why ?? (wasRunning ? "Stopped by you" : "Cancelled by you"));
     wasRunning?.controller.abort();
     return this.emitTask(id);
   }
@@ -496,7 +522,11 @@ export class TaskService {
         .prepare("SELECT version, content FROM task_results WHERE task_id = ? AND complete = 1 ORDER BY version DESC LIMIT 1")
         .get(id) as { version: number; content: string } | undefined;
       const feedback = row.feedback;
-      const hits = await this.store.search(`${row.title}\n${row.brief}`, KNOWLEDGE_HITS, this.store.tableIdsByName(agent.card.knowledgeTables));
+      const setup = this.pluginSetup(agent.id);
+      // Setup answers have their own block in the prompt: never twice.
+      const hits = await this.store.search(`${row.title}\n${row.brief}`, KNOWLEDGE_HITS, this.store.tableIdsByName(agent.card.knowledgeTables), {
+        excludeIds: setup.entryIds,
+      });
       const knowledge: PromptKnowledge[] = [];
       for (const hit of hits) {
         const entry = this.store.getEntry(hit.entryId);
@@ -512,7 +542,7 @@ export class TaskService {
 
       const result = streamText({
         model,
-        instructions: `${TASK_RUN}\n${buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext())}\n\n${TASK_RULES}`,
+        instructions: `${TASK_RUN}\n${buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext(), setup.text)}\n\n${TASK_RULES}`,
         messages: [{ role: "user", content: taskMessage(row, previous && feedback ? { content: previous.content, feedback } : null) }],
         abortSignal: signal,
         maxRetries: 1,
@@ -666,6 +696,13 @@ export class TaskService {
   private emitTask(id: string): Task {
     const task = toTask(this.requireTask(id));
     this.onEvent({ type: "task", task, waiting: this.waitingCount().total });
+    for (const fn of this.taskListeners) {
+      try {
+        fn();
+      } catch (err) {
+        console.error("[tasks] listener failed", err);
+      }
+    }
     return task;
   }
 

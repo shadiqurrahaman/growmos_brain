@@ -7,7 +7,7 @@ import type { ChatService, MasterHooks, MasterToolCall } from "./chat";
 import type { Db } from "./db";
 import { MASTER_INTRO } from "./fakeModel";
 import { UserError, type KnowledgeStore } from "./knowledge";
-import { NO_OWNER, ownerSection, stripFences, type OwnerContext, type PromptKnowledge } from "./prompt";
+import { NO_OWNER, ownerSection, stripFences, type OwnerContext, type PluginCatalogLine, type PromptKnowledge } from "./prompt";
 import type { TaskService } from "./tasks";
 
 const KNOWLEDGE_HITS = 6;
@@ -60,6 +60,56 @@ const planTool = tool({
   inputSchema: planSchema,
 });
 
+/** The tool the master calls to offer a plugin. It only shows a card: turning it on is the owner's click. */
+export const offerSchema = z.object({
+  pluginId: z.string().describe("The id of the plugin from the Plugins list"),
+  reason: z.string().describe("One sentence: why this plugin fits the owner's need"),
+});
+
+const offerTool = tool({
+  description:
+    "Show the owner a card for one plugin with an Enable button. It turns nothing on: only the owner can. " +
+    "Use it when the owner needs work that an available or disabled plugin covers.",
+  inputSchema: offerSchema,
+});
+
+function pluginSection(plugins: PluginCatalogLine[]): string {
+  if (!plugins.length) return "";
+  return (
+    "## Plugins\n" +
+    "Ready-made kinds of work the owner can turn on. Check this list before planning or suggesting a new agent.\n" +
+    plugins
+      .map((p) => `- ${p.name} (plugin id: ${p.id}, state: ${p.state}${p.agentIds.length ? `, agent id: ${p.agentIds.join(", ")}` : ""}): ${p.summary}`)
+      .join("\n") +
+    "\n" +
+    "- The owner needs work that a plugin covers and it is available or disabled: call offer_plugin (one plugin per message). Do not propose a plan or suggest a new agent for that same work.\n" +
+    "- The plugin is enabled: give the work to its agent (the agent id on its line, whatever that agent is named now) in a plan as usual. No plugin fits: suggest a new agent as usual.\n" +
+    "- The plugin is coming_soon: say plainly it is not available yet. Do not call a tool, give no date and make no promise.\n" +
+    "- Never say a plugin was turned on or set up: the owner does that by clicking Enable."
+  );
+}
+
+/** Models write ids loosely ("video_script", "plugin id: outreach"): compare without case, spaces, "_" and "-". */
+const loose = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/^\s*plugin[\s_-]*id\s*:/, "")
+    .replace(/[_\-\s]/g, "");
+
+/** Which plugin a tool call asks for: its id (or name), from parsed or text input. */
+function offeredId(input: unknown): string {
+  let v = input;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return "";
+    }
+  }
+  const id = v && typeof v === "object" ? (v as Record<string, unknown>).pluginId : "";
+  return typeof id === "string" ? loose(id) : "";
+}
+
 export type MasterRecord = {
   nowIso: string;
   /** The master's own role card (owner-authored, so it sits outside the data fences). */
@@ -90,7 +140,7 @@ function capped(lines: string[], budget: number): string {
 }
 
 /** The master's system prompt: rules, the recorded state of the team (with ages) and matching knowledge. */
-export function buildMasterPrompt(rec: MasterRecord, knowledge: PromptKnowledge[], owner: OwnerContext = NO_OWNER): string {
+export function buildMasterPrompt(rec: MasterRecord, knowledge: PromptKnowledge[], owner: OwnerContext = NO_OWNER, plugins: PluginCatalogLine[] = []): string {
   const nowMs = new Date(rec.nowIso).getTime();
   const agents = rec.agents.length
     ? capped(rec.agents.map((a) => `- ${oneLine(a.name, 80)} (id: ${a.id}): ${oneLine(a.job, 160)} [model: ${a.model}]`), BUDGET.agents)
@@ -130,6 +180,7 @@ export function buildMasterPrompt(rec: MasterRecord, knowledge: PromptKnowledge[
       "If no existing agent fits a task, set agentId to null and fill suggestedAgent with a drafted role card; never put a task on an agent that does not fit. Before suggesting a new agent, check the Agents list below: if an agent with that name or job already exists, use its id and never suggest one with the same name. " +
       "If the request is unclear, ask one short question instead of planning. For questions and small talk, just answer; do not plan. " +
       "Nothing starts until the owner approves the plan, so never say work has started. After proposing a plan, add at most one sentence.",
+    pluginSection(plugins),
     "## Your role card (set by the owner)\n" +
       `Job: ${rec.card.job}\n` +
       `You must never:\n${rec.card.never.length ? rec.card.never.map((n) => `- ${n}`).join("\n") : "- (nothing listed)"}` +
@@ -159,6 +210,8 @@ export class MasterService {
   private agent: Agent;
   /** The owner's profile summary for the prompt; set by the interview service. */
   ownerContext: () => OwnerContext = () => NO_OWNER;
+  /** The plugins with their live state; set by the plugin service. */
+  pluginCatalog: () => PluginCatalogLine[] = () => [];
 
   constructor(
     private db: Db,
@@ -226,27 +279,54 @@ export class MasterService {
           if (entry) knowledge.push({ tableName: hit.tableName, title: entry.title, content: entry.content });
         }
         const sources: ChatSource[] = hits.map((h) => ({ entryId: h.entryId, tableName: h.tableName, title: h.title }));
-        return { instructions: buildMasterPrompt(this.record(), knowledge, this.ownerContext()), sources, tools: { propose_plan: planTool } };
+        const plugins = this.pluginCatalog();
+        const tools = { propose_plan: planTool, ...(plugins.length ? { offer_plugin: offerTool } : {}) };
+        return { instructions: buildMasterPrompt(this.record(), knowledge, this.ownerContext(), plugins), sources, tools };
       },
       finish: ({ chatId, messageId, content, toolCalls }) => this.finishTurn(chatId, messageId, content, toolCalls),
     };
   }
 
-  private finishTurn(chatId: string, messageId: string, content: string, calls: MasterToolCall[]): { planId: string | null; content: string } {
+  private finishTurn(chatId: string, messageId: string, content: string, calls: MasterToolCall[]) {
     // Accept name variants (propose_plan, proposePlan, ...). An "invalid" call still carries the parsed input: use it.
-    const call = calls.find((c) => c.toolName.replace(/[_\-\s]/g, "").toLowerCase() === "proposeplan");
-    if (!call) return { planId: null, content };
-    const failed = (why: string) => ({
-      planId: null,
-      content: `${content.trim()}${content.trim() ? "\n\n" : ""}I couldn't save that plan${why ? ` (${why})` : ""}. Please tell me again what you need.`,
-    });
-    try {
-      const plan = this.tasks.createPlan({ chatId, messageId, raw: call.input });
-      return { planId: plan.id, content: content.trim() ? content : `Here is a plan for you to approve: ${plan.summary}` };
-    } catch (err) {
-      if (err instanceof UserError) return failed(err.message.replace(/\.$/, ""));
-      console.error("[master] plan failed", err);
-      return failed("");
+    const named = (name: string) => calls.filter((c) => c.toolName.replace(/[_\-\s]/g, "").toLowerCase() === name);
+    const add = (text: string, note: string) => `${text.trim()}${text.trim() ? "\n\n" : ""}${note}`;
+
+    // A plugin is only offered when it can be turned on. The first usable offer counts.
+    const offers = named("offerplugin").map((c) => offeredId(c.input));
+    const catalog = offers.length ? this.pluginCatalog() : [];
+    const match = (id: string) => catalog.find((p) => loose(p.id) === id || loose(p.name) === id);
+    const offer = offers.map(match).find((p) => p?.state === "available" || p?.state === "disabled") ?? null;
+
+    let planId: string | null = null;
+    let text = content;
+    const call = named("proposeplan")[0];
+    if (call) {
+      try {
+        const plan = this.tasks.createPlan({ chatId, messageId, raw: call.input });
+        planId = plan.id;
+        if (!content.trim()) text = `Here is a plan for you to approve: ${plan.summary}`;
+      } catch (err) {
+        console.error("[master] plan failed", err instanceof UserError ? err.message : err);
+        // With a plugin to offer, the card is the answer: no note about the plan.
+        const why = err instanceof UserError ? ` (${err.message.replace(/\.$/, "")})` : "";
+        if (!offer) text = add(content, `I couldn't save that plan${why}. Please tell me again what you need.`);
+      }
     }
+
+    if (offer && !text.trim()) text = `The ${offer.name} plugin can do this. It starts only when you click Enable.`;
+    // A dropped offer is explained, unless a plan already answers the owner.
+    if (offers.length && !offer && !planId) {
+      const known = offers.map(match).find(Boolean);
+      text = add(
+        text,
+        known?.state === "coming_soon"
+          ? `${known.name} isn't available yet.`
+          : known
+            ? `${known.name} is already turned on. Ask me again and I'll plan the work with it.`
+            : "I couldn't find a plugin for that. Please tell me again what you need.",
+      );
+    }
+    return { planId, pluginOffer: offer?.id ?? null, content: text };
   }
 }

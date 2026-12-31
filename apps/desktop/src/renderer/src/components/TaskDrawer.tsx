@@ -84,7 +84,8 @@ export function TaskDrawer({
   const s = useStyles();
   const notify = useNotify(toasterId);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
-  const [agents, setAgents] = useState<Agent[]>([]);
+  // null until read. Holds only agents that are on.
+  const [agents, setAgents] = useState<Agent[] | null>(null);
   const [version, setVersion] = useState<number | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -110,6 +111,7 @@ export function TaskDrawer({
     setFeedbackOpen(false);
     setFeedback("");
     setAssignTo("");
+    setAgents(null);
     if (!taskId) return;
     void load();
     window.growmos.agents
@@ -145,7 +147,10 @@ export function TaskDrawer({
   const d = detail;
   const results = d?.results ?? [];
   const shown = results.find((r) => r.version === version) ?? results[results.length - 1] ?? null;
-  const active = agents.filter((a) => a.status === "active");
+  const active = (agents ?? []).filter((a) => a.status === "active");
+  const stopped = d?.status === "failed" || d?.status === "cancelled";
+  // Its agent was archived or its plugin disabled: a retry would only be refused, so offer another agent.
+  const agentOff = agents !== null && !!d?.agentId && !active.some((a) => a.id === d.agentId);
 
   return (
     <OverlayDrawer open={taskId !== null} position="end" size="medium" onOpenChange={(_, data) => !data.open && onClose()}>
@@ -273,7 +278,13 @@ export function TaskDrawer({
               </div>
             )}
 
-            {(d.status === "failed" || d.status === "cancelled") && (
+            {stopped && agentOff && (
+              <Text size={200} weight="semibold">
+                Agent turned off
+              </Text>
+            )}
+
+            {stopped && !agentOff && (
               <div className={s.actions}>
                 <Button
                   appearance="primary"
@@ -308,7 +319,7 @@ export function TaskDrawer({
               </div>
             )}
 
-            {(d.status === "needs_agent" || d.status === "draft") && (
+            {(d.status === "needs_agent" || d.status === "draft" || (stopped && agentOff)) && (
               <div className={s.assign}>
                 <Select aria-label="Agent" value={assignTo} onChange={(_, x) => setAssignTo(x.value)} style={{ minWidth: "180px" }}>
                   <option value="">Pick an agent</option>

@@ -46,6 +46,11 @@ try {
       const t = (await window.growmos.kb.listTables()).find((x) => x.name === "profile");
       await window.growmos.kb.saveEntry({ tableId: t.id, title: "Old bio", content: "I run a small studio for founders." });
     });
+    // The suggestion can move to another question while the entry is still being prepared for search.
+    await page.waitForFunction(async () => {
+      const e = await window.growmos.embeddings.status();
+      return e.state === "ready" && e.pending === 0;
+    }, null, { timeout: 60_000 });
     // The engine decides which question gets the old entry (best meaning match), so find it first.
     const before = await status();
     const target = before.questions.find((x) => x.suggestion?.title === "Old bio");
@@ -55,6 +60,12 @@ try {
     await dialog().getByText("From: Old bio").waitFor();
     assert.equal(await dialog().getByRole("textbox").inputValue(), "I run a small studio for founders.");
     await shot("67-suggestion");
+    // An untouched suggestion is not saved by Finish later.
+    await dialog().getByRole("button", { name: "Finish later" }).click();
+    await dialog().waitFor({ state: "detached" });
+    assert.equal((await status()).answered, 0);
+    await page.getByRole("region", { name: "Profile" }).getByRole("button", { name: `Edit: ${target.text}` }).click();
+    await dialog().getByText("From: Old bio").waitFor();
     await dialog().getByRole("button", { name: "Next" }).click();
     await dialog().getByRole("button", { name: "Finish later" }).click();
     await dialog().waitFor({ state: "detached" });
@@ -96,6 +107,46 @@ try {
     await dialog().waitFor({ state: "detached" });
     const s = await status();
     assert.deepEqual([s.answered, s.skipped, s.pending], [2, 1, 5]);
+  });
+
+  await step("typed text survives Back and a click outside; Finish later and Esc save it", async () => {
+    const open = async (n) => {
+      await page.evaluate(() => window.growmos.interview.status());
+      await nav("Settings");
+      await page.getByRole("region", { name: "Profile" }).getByRole("button", { name: /^Edit: / }).nth(n).click();
+    };
+    const box = () => dialog().getByRole("textbox");
+    await open(3);
+    await dialog().getByText("4 / 8").waitFor();
+    await box().fill("typed on four");
+    await dialog().getByRole("button", { name: "Back" }).click();
+    await dialog().getByText("3 / 8").waitFor();
+    await box().fill("typed on three");
+    await dialog().getByRole("button", { name: "Back" }).click();
+    await dialog().getByRole("button", { name: "Next" }).click();
+    await dialog().getByText("3 / 8").waitFor();
+    assert.equal(await box().inputValue(), "typed on three");
+    await page.mouse.click(10, 500);
+    await page.waitForTimeout(400);
+    assert.equal(await box().inputValue(), "typed on three");
+    await dialog().getByRole("button", { name: "Finish later" }).click();
+    await dialog().waitFor({ state: "detached" });
+    let s = await status();
+    assert.deepEqual([s.questions[2].answer, s.questions[3].answer], ["typed on three", "typed on four"]);
+    await open(4);
+    await box().fill("typed then escaped");
+    await page.keyboard.press("Escape");
+    await dialog().waitFor({ state: "detached" });
+    s = await status();
+    assert.equal(s.questions[4].answer, "typed then escaped");
+    // Back to the state the next steps expect (3 skipped, 4 and 5 open).
+    await page.evaluate(async ({ ids, skipped }) => {
+      for (const id of ids) await window.growmos.kb.deleteEntry(id);
+      await window.growmos.interview.skip(skipped);
+    }, { ids: [2, 3, 4].map((i) => s.questions[i].entryId), skipped: s.questions[2].id });
+    s = await status();
+    assert.deepEqual([s.answered, s.skipped, s.pending], [2, 1, 5]);
+    await nav("Home");
   });
 
   await step("home: first-run card gone, setup pill and chat strip show 2/8", async () => {

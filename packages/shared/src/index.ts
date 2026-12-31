@@ -229,6 +229,8 @@ export type ChatMessage = {
   error: string | null;
   /** The plan the master agent proposed in this message (see plans.get), or null. */
   planId: string | null;
+  /** The plugin the master agent offered in this message (see plugins.list for its live state), or null. */
+  pluginOffer: string | null;
   createdAt: string;
 };
 
@@ -382,6 +384,47 @@ export type WaitingCount = {
   total: number;
 };
 
+// ── Plugins ───────────────────────────────────────────────────────────────
+
+export type PluginAvailability = "ready" | "coming_soon";
+
+/**
+ * Computed from the plugin's agents: none yet = available, any active = enabled, all archived = disabled
+ * (also when the owner archived the agent on its own page).
+ */
+export type PluginState = "available" | "enabled" | "disabled" | "coming_soon";
+
+export type PluginSetupQuestion = {
+  id: string;
+  text: string;
+  /** A short example. */
+  hint: string;
+  status: InterviewQuestionStatus;
+  /** The CURRENT text of the linked knowledge entry (follows edits made in Knowledge), or null. */
+  answer: string | null;
+  entryId: string | null;
+  /** Version of that entry. Pass it back as `baseVersion` when saving an edit. */
+  version: number | null;
+};
+
+export type PluginInfo = {
+  id: string;
+  name: string;
+  /** One short line. */
+  summary: string;
+  version: number;
+  state: PluginState;
+  /** The plugin's agents (empty until enabled), the first one holds the setup answers. */
+  agents: { id: string; key: string; name: string; status: AgentStatus }[];
+  /** Services it will connect to later; shown only. */
+  connections: { id: string; name: string }[];
+  setup: PluginSetupQuestion[];
+  /** Questions neither answered nor skipped (also counted before the plugin is enabled). */
+  setupPending: number;
+  /** Queued and working tasks of its agents (what disabling would stop). */
+  openTasks: number;
+};
+
 export type AiModel = {
   id: string;
   /** False when OpenRouter does not list structured output for it (drafting agents may fail). Absent = unknown. */
@@ -483,6 +526,7 @@ export type GrowmosApi = {
     versions(id: string): Promise<AgentVersion[]>;
     /** Brings an old version back as a new version. */
     rollback(id: string, version: number): Promise<Agent>;
+    /** Archiving cancels the agent's queued and working tasks and stops its answers; restoring restarts nothing. */
     setStatus(id: string, status: AgentStatus): Promise<Agent>;
     templates(): Promise<AgentTemplate[]>;
     /** Asks the AI to draft a role card from a description. Nothing is saved. */
@@ -559,6 +603,22 @@ export type GrowmosApi = {
     /** Pending plans + tasks in review + pending suggestions. */
     waitingCount(): Promise<WaitingCount>;
     onEvent(listener: (event: TasksEvent) => void): () => void;
+  };
+  plugins: {
+    list(): Promise<PluginInfo[]>;
+    /** Creates the plugin's agents the first time, turns them on again after that. Safe to call twice. */
+    enable(id: string): Promise<PluginInfo>;
+    /** Stops its queued and working tasks and answers, archives its agents. Chats and knowledge are kept. */
+    disable(id: string): Promise<PluginInfo>;
+    /**
+     * Saves a setup answer as a knowledge entry of the plugin's agent (new version if already answered). Refused
+     * before the plugin was enabled, for empty text, and for a stale `baseVersion`.
+     */
+    answer(id: string, questionId: string, text: string, baseVersion?: number): Promise<PluginInfo>;
+    /** Marks an open question skipped (an answered one is left as it is). */
+    skip(id: string, questionId: string): Promise<PluginInfo>;
+    /** Pushed with the full list when state, agent names, setup answers or open task counts change. */
+    onChanged(listener: (plugins: PluginInfo[]) => void): () => void;
   };
   updates: {
     status(): Promise<UpdateStatus>;

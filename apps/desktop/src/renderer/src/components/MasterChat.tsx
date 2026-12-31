@@ -7,6 +7,8 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { InterviewStrip } from "./InterviewStrip";
 import { errorText, useNotify } from "./notify";
 import { PlanCard } from "./PlanCard";
+import { PluginCard } from "./PluginCard";
+import { usePlugins } from "./plugins";
 
 const useStyles = makeStyles({
   wrap: {
@@ -104,6 +106,8 @@ export function MasterChat({
   }, []);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const plugins = usePlugins();
+  const pluginsLoaded = plugins !== null;
   const early = useRef<Pending>({ text: new Map(), final: new Map() });
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -152,7 +156,7 @@ export function MasterChat({
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
-  }, [messages]);
+  }, [messages, pluginsLoaded]);
 
   const streaming = messages.some((m) => m.status === "streaming");
 
@@ -189,8 +193,9 @@ export function MasterChat({
             What should the team do?
           </div>
         )}
-        {messages.map((m) =>
-          m.role === "user" ? (
+        {messages.map((m) => {
+          const offered = m.pluginOffer ? plugins?.find((p) => p.id === m.pluginOffer) : undefined;
+          return m.role === "user" ? (
             <div key={m.id} className={s.userRow}>
               <div className={s.user}>{m.content}</div>
             </div>
@@ -209,6 +214,7 @@ export function MasterChat({
                 {m.planId && (
                   <PlanCard planId={m.planId} agents={agents} toasterId={toasterId} openTask={openTask} onAgentsChanged={onAgentsChanged} />
                 )}
+                {offered && <PluginCard plugin={offered} toasterId={toasterId} />}
                 <div className={s.meta}>
                   {m.status === "error" && (
                     <span className={s.error}>
@@ -229,8 +235,8 @@ export function MasterChat({
                 </div>
               </div>
             </div>
-          ),
-        )}
+          );
+        })}
         <div ref={bottom} />
       </div>
 

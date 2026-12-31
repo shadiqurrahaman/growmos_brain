@@ -1,9 +1,12 @@
 import { Badge, Button, makeStyles, Text, tokens } from "@fluentui/react-components";
-import { Add20Regular } from "@fluentui/react-icons";
+import { Add20Regular, ChevronDown20Regular, ChevronRight20Regular } from "@fluentui/react-icons";
 import type { Agent, AgentTemplate } from "@growmos/shared";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentAvatar, shortModel } from "../components/AgentAvatar";
+import { errorText, useNotify } from "../components/notify";
+import { ignoreRepeatClick } from "../components/plugins";
 import { TemplateTiles } from "../components/TemplateTiles";
+import { pingWaiting } from "../components/waiting";
 import { timeAgo } from "../time";
 
 const useStyles = makeStyles({
@@ -28,30 +31,86 @@ const useStyles = makeStyles({
   chips: { display: "flex", gap: "6px", flexWrap: "wrap" },
   time: { fontSize: "12px", color: tokens.colorNeutralForeground3 },
   empty: { display: "flex", flexDirection: "column", gap: "12px" },
+  archived: { display: "flex", flexDirection: "column", gap: "8px", alignItems: "flex-start" },
+  rows: {
+    alignSelf: "stretch",
+    maxWidth: "560px",
+    margin: 0,
+    padding: 0,
+    listStyle: "none",
+    background: "#ffffff",
+    border: `1px solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusXLarge,
+  },
+  row: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    padding: "8px 12px",
+    borderBottom: `1px solid ${tokens.colorNeutralStroke3}`,
+    ":last-child": { borderBottom: "none" },
+  },
+  rowName: { flex: "1", minWidth: 0, overflowWrap: "anywhere" },
 });
 
 export function AgentsPage({
   openAgent,
   newAgent,
+  toasterId,
 }: {
+  toasterId: string;
   openAgent: (id: string) => void;
   /** Opens the New agent dialog, optionally on a template tile or "describe". */
   newAgent: (initial?: string) => void;
 }) {
   const s = useStyles();
-  const [agents, setAgents] = useState<Agent[] | null>(null);
+  const notify = useNotify(toasterId);
+  // Active and archived together.
+  const [all, setAll] = useState<Agent[] | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  // What to focus once the restored row is gone.
+  const focusNext = useRef<string | null>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const load = useCallback(() => window.growmos.agents.list({ includeArchived: true }).then(setAll), []);
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
 
   useEffect(() => {
-    void window.growmos.agents.list().then(setAgents);
+    void load();
     void window.growmos.agents.templates().then(setTemplates);
-  }, []);
+  }, [load]);
+  useEffect(() => {
+    if (!focusNext.current) return;
+    page.current?.querySelector<HTMLElement>(`[data-focus="${focusNext.current}"]`)?.focus();
+    focusNext.current = null;
+  }, [all]);
 
-  if (!agents) return null;
+  if (!all) return null;
+  const agents = all.filter((a) => a.status === "active");
+  const archived = all.filter((a) => a.status !== "active");
   const name = (id: string | null) => templates.find((t) => t.id === id)?.name ?? null;
 
+  async function restore(agent: Agent) {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      await window.growmos.agents.setStatus(agent.id, "active");
+      // The next archived row, else the one before, else the restored agent's card.
+      const i = archived.findIndex((a) => a.id === agent.id);
+      const neighbour = archived[i + 1] ?? archived[i - 1];
+      focusNext.current = neighbour ? `restore-${neighbour.id}` : `agent-${agent.id}`;
+      pingWaiting();
+      notify(`${agent.name} restored`);
+      await load();
+    } catch (err) {
+      notify(errorText(err), "error");
+    } finally {
+      setRestoring(false);
+    }
+  }
+
   return (
-    <div className={s.page}>
+    <div className={s.page} ref={page} onClickCapture={ignoreRepeatClick}>
       <div className={s.top}>
         <Text as="h1" size={600} weight="semibold">
           Agents
@@ -69,7 +128,7 @@ export function AgentsPage({
       ) : (
         <div className={s.grid}>
           {agents.map((a) => (
-            <button key={a.id} className={s.card} onClick={() => openAgent(a.id)}>
+            <button key={a.id} className={s.card} data-focus={`agent-${a.id}`} onClick={() => openAgent(a.id)}>
               <span className={s.cardHead}>
                 <AgentAvatar name={a.name} />
                 <Text weight="semibold">{a.name}</Text>
@@ -87,6 +146,32 @@ export function AgentsPage({
               <span className={s.time}>{timeAgo(a.updatedAt)}</span>
             </button>
           ))}
+        </div>
+      )}
+
+      {archived.length > 0 && (
+        <div className={s.archived}>
+          <Button
+            appearance="subtle"
+            icon={showArchived ? <ChevronDown20Regular /> : <ChevronRight20Regular />}
+            aria-expanded={showArchived}
+            onClick={() => setShowArchived((v) => !v)}
+          >
+            {`Archived (${archived.length})`}
+          </Button>
+          {showArchived && (
+            <ul className={s.rows} aria-label="Archived agents">
+              {archived.map((a) => (
+                <li key={a.id} className={s.row}>
+                  <AgentAvatar name={a.name} size={32} />
+                  <Text className={s.rowName}>{a.name}</Text>
+                  <Button data-focus={`restore-${a.id}`} aria-label={`Restore ${a.name}`} disabledFocusable={restoring} onClick={() => void restore(a)}>
+                    Restore
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
     </div>
