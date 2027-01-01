@@ -1,20 +1,7 @@
 import { Badge, makeStyles, mergeClasses } from "@fluentui/react-components";
-import {
-  Chat24Regular,
-  Compose24Regular,
-  Mail24Regular,
-  PuzzlePiece24Regular,
-  Video24Regular,
-} from "@fluentui/react-icons";
+import { PuzzlePiece24Regular } from "@fluentui/react-icons";
 import type { PluginState } from "@growmos/shared";
-import type { ReactElement } from "react";
-
-const ICONS: Record<string, ReactElement> = {
-  "content-writer": <Compose24Regular />,
-  "video-script": <Video24Regular />,
-  outreach: <Mail24Regular />,
-  whatsapp: <Chat24Regular />,
-};
+import { pluginScreens } from "../plugins";
 
 const useStyles = makeStyles({
   icon: {
@@ -35,7 +22,7 @@ export function PluginIcon({ id, dim }: { id: string; dim?: boolean }) {
   const s = useStyles();
   return (
     <span className={mergeClasses(s.icon, dim && s.off)} aria-hidden="true">
-      {ICONS[id] ?? <PuzzlePiece24Regular />}
+      {pluginScreens(id).icon ?? <PuzzlePiece24Regular />}
     </span>
   );
 }

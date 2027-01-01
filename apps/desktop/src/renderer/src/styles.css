@@ -1,3 +1,11 @@
 html, body, #root { height: 100%; margin: 0; }
 body { background: #faf9f8; font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif; }
 * { box-sizing: border-box; }
+
+/*
+ * The top 48 px are the window's own bar: Windows draws minimise / maximise / close there (right 150 px), and the rest
+ * drags the window, so nothing in it can be clicked. Every dialog and side panel starts below it.
+ */
+.fui-DialogSurface.fui-DialogSurface:not(.fui-OverlayDrawer) { top: 48px; max-height: calc(100vh - 56px); }
+.fui-DialogSurface:not(.fui-OverlayDrawer) .fui-DialogBody { max-height: calc(100vh - 106px); }
+.fui-OverlayDrawer.fui-OverlayDrawer { top: 48px; }

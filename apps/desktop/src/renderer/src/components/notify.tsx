@@ -1,16 +1,30 @@
-import { Toast, ToastTitle, useToastController } from "@fluentui/react-components";
+import { Link, Toast, ToastTitle, ToastTrigger, useToastController } from "@fluentui/react-components";
 import { useCallback } from "react";
 
-/** Short success / error messages in the bottom-right corner. */
+/** Short success / warning / error messages in the bottom-right corner. */
 export function useNotify(toasterId: string) {
   const { dispatchToast } = useToastController(toasterId);
   return useCallback(
-    (message: string, intent: "success" | "error" = "success") =>
+    (message: string, intent: "success" | "error" | "warning" | "info" = "success", action?: { label: string; onClick: () => void }) =>
       dispatchToast(
         <Toast>
-          <ToastTitle>{message}</ToastTitle>
+          <ToastTitle
+            action={
+              action && (
+                // Pressing it closes the toast.
+                <ToastTrigger>
+                  <Link as="button" onClick={action.onClick}>
+                    {action.label}
+                  </Link>
+                </ToastTrigger>
+              )
+            }
+          >
+            {message}
+          </ToastTitle>
         </Toast>,
-        { intent, timeout: intent === "error" ? 6000 : 2500 },
+        // Long enough to reach an action.
+        { intent, timeout: intent === "success" && !action ? 2500 : 8000 },
       ),
     [dispatchToast],
   );

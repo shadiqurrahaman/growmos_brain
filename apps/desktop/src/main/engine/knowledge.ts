@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
   TABLE_NAME,
@@ -40,12 +42,18 @@ type EntryRow = {
   version: number;
   updated_at: string;
   updated_by: string;
+  file_path: string | null;
 };
 
 const now = () => new Date().toISOString();
 
-function toEntry(r: EntryRow): KbEntry {
+/** Where kept documents are, inside the files folder. */
+export const KNOWLEDGE_FOLDER = "Knowledge";
+
+function toEntry(r: EntryRow, filesFolder: string): KbEntry {
+  const name = r.file_path ? basename(r.file_path) : "";
   return {
+    file: name && filesFolder && existsSync(join(filesFolder, KNOWLEDGE_FOLDER, name)) ? name : null,
     id: r.id,
     tableId: r.table_id,
     title: r.title,
@@ -66,6 +74,8 @@ function cleanText(value: unknown, field: string, max: number, required = true):
 export class KnowledgeStore {
   /** Called after any entry changes, so the embedding worker can pick it up. */
   onEntriesChanged: () => void = () => {};
+  /** The owner's files folder; kept documents are looked for there. */
+  filesFolder = "";
 
   constructor(private db: Db, private embedder: Embedder | null = null) {}
 
@@ -78,6 +88,22 @@ export class KnowledgeStore {
   /** Calls `fn` with the entry id after an entry is saved, restored or deleted (used by the profile interview). */
   onEntryChange(fn: (entryId: string) => void) {
     this.entryListeners.push(fn);
+  }
+
+  /** Set while several saves belong together: listeners hear of them once they are stored. */
+  private held: string[] | null = null;
+
+  /** Several saves, all or nothing. */
+  together(fn: () => void) {
+    const held: string[] = [];
+    this.held = held;
+    try {
+      tx(this.db, fn);
+    } finally {
+      this.held = null;
+    }
+    if (held.length) this.onEntriesChanged();
+    for (const id of held) this.notifyEntry(id);
   }
 
   private notifyEntry(id: string) {
@@ -196,20 +222,20 @@ export class KnowledgeStore {
   listEntries(tableId: string): KbEntry[] {
     const rows = this.db
       .prepare(
-        `SELECT id, table_id, title, content, version, updated_at, updated_by
+        `SELECT id, table_id, title, content, version, updated_at, updated_by, file_path
          FROM kb_entries WHERE table_id = ? AND deleted = 0 ORDER BY title COLLATE NOCASE`,
       )
       .all(tableId) as EntryRow[];
-    return rows.map(toEntry);
+    return rows.map((r) => toEntry(r, this.filesFolder));
   }
 
   getEntry(id: string): KbEntry | null {
     const row = this.db
       .prepare(
-        "SELECT id, table_id, title, content, version, updated_at, updated_by FROM kb_entries WHERE id = ? AND deleted = 0",
+        "SELECT id, table_id, title, content, version, updated_at, updated_by, file_path FROM kb_entries WHERE id = ? AND deleted = 0",
       )
       .get(id) as EntryRow | undefined;
-    return row ? toEntry(row) : null;
+    return row ? toEntry(row, this.filesFolder) : null;
   }
 
   /** `inTx` runs inside the same transaction once the entry id is known (used to link records atomically). */
@@ -222,6 +248,8 @@ export class KnowledgeStore {
       baseVersion?: number;
       reason?: string;
       by?: string;
+      /** The kept document, relative to the files folder; left as it is when missing. */
+      filePath?: string;
     },
     inTx?: (entryId: string) => void,
   ): KbEntry {
@@ -253,6 +281,7 @@ export class KnowledgeStore {
              WHERE id = ?`,
           )
           .run(input.tableId, title, content, version, by, at, rev, input.id);
+        if (input.filePath) this.db.prepare("UPDATE kb_entries SET file_path = ? WHERE id = ?").run(input.filePath, input.id);
         this.addHistory(input.id, version, title, content, false, by, input.reason ?? null, at);
         inTx?.(input.id);
         return input.id;
@@ -265,14 +294,18 @@ export class KnowledgeStore {
            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
         )
         .run(id, input.tableId, title, content, by, at, at, rev);
+      if (input.filePath) this.db.prepare("UPDATE kb_entries SET file_path = ? WHERE id = ?").run(input.filePath, id);
       this.addHistory(id, 1, title, content, false, by, input.reason ?? null, at);
       inTx?.(id);
       return id;
     });
 
     this.touchTable(input.tableId);
-    this.onEntriesChanged();
-    this.notifyEntry(saved);
+    if (this.held) this.held.push(saved);
+    else {
+      this.onEntriesChanged();
+      this.notifyEntry(saved);
+    }
     return this.getEntry(saved)!;
   }
 
@@ -289,6 +322,12 @@ export class KnowledgeStore {
       this.addHistory(id, version, row.title, row.content, true, by, null, now());
     });
     this.notifyEntry(id);
+  }
+
+  /** The kept document of a live entry, relative to the files folder, or null. */
+  filePath(entryId: string): string | null {
+    const row = this.db.prepare("SELECT file_path FROM kb_entries WHERE id = ? AND deleted = 0").get(entryId) as { file_path: string | null } | undefined;
+    return row?.file_path ?? null;
   }
 
   history(entryId: string): KbEntryVersion[] {

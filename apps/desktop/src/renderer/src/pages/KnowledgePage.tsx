@@ -15,12 +15,13 @@ import {
   tokens,
   Tooltip,
 } from "@fluentui/react-components";
-import { Add20Regular, Database20Regular, Delete20Regular } from "@fluentui/react-icons";
+import { Add20Regular, Database20Regular, Delete20Regular, DocumentRegular, Sparkle20Regular } from "@fluentui/react-icons";
 import type { EmbeddingStatus, KbEntry, KbTable, SearchHit } from "@growmos/shared";
 import { useCallback, useEffect, useState } from "react";
 import { EntryDrawer } from "../components/EntryDrawer";
-import { NewTableDialog } from "../components/NewTableDialog";
+import { KnowledgeDialog, uploadInto } from "../components/KnowledgeDialog";
 import { errorText, useNotify } from "../components/notify";
+import { UploadFiles } from "../components/upload";
 import { timeAgo } from "../time";
 
 const card = {
@@ -71,6 +72,8 @@ const useStyles = makeStyles({
   },
   grow: { flex: "1" },
   row: { cursor: "pointer" },
+  emptyActions: { display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center" },
+  doc: { marginLeft: "6px", verticalAlign: "text-bottom", color: "#0f548c", fontSize: "16px" },
   empty: {
     padding: "48px 16px",
     display: "flex",
@@ -100,33 +103,48 @@ const useStyles = makeStyles({
 
 export function KnowledgePage({
   toasterId,
-  query,
-  setQuery,
-  embedding,
+  query = "",
+  setQuery = () => {},
+  embedding = null,
   focusTable,
+  scope,
 }: {
   toasterId: string;
-  query: string;
-  setQuery: (q: string) => void;
-  embedding: EmbeddingStatus | null;
+  query?: string;
+  setQuery?: (q: string) => void;
+  embedding?: EmbeddingStatus | null;
   /** Table name to open first, e.g. "profile". */
   focusTable?: string | null;
+  /**
+   * A plugin's Knowledge tab: only these tables (by name), without the heading and search. Its `own` table is
+   * hidden while empty; `choose` changes which ones.
+   */
+  scope?: { only: string[]; own: string; choose: () => void };
 }) {
   const s = useStyles();
   const notify = useNotify(toasterId);
   const [tables, setTables] = useState<KbTable[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  // One string, so a new object for the same choice does not read again.
+  const scoped = scope ? JSON.stringify([scope.only, scope.own]) : "";
   const [selected, setSelected] = useState<string | null>(null);
   const [entries, setEntries] = useState<KbEntry[]>([]);
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [drawer, setDrawer] = useState<{ open: boolean; entry: KbEntry | null }>({ open: false, entry: null });
-  const [newTable, setNewTable] = useState(false);
+  // The knowledge window: "new" for a new base, or the one to add to.
+  const [filling, setFilling] = useState<KbTable | "new" | null>(null);
 
   const loadTables = useCallback(async () => {
-    const list = await window.growmos.kb.listTables();
+    let list = await window.growmos.kb.listTables();
+    if (scoped) {
+      const [only, own] = JSON.parse(scoped) as [string[], string];
+      list = list.filter((t) => only.includes(t.name) && (t.name !== own || t.entryCount > 0));
+    }
     setTables(list);
+    setLoaded(true);
     setSelected((cur) => (cur && list.some((t) => t.id === cur) ? cur : (list[0]?.id ?? null)));
     return list;
-  }, []);
+  }, [scoped]);
 
   const loadEntries = useCallback(async () => {
     setEntries(selected ? await window.growmos.kb.listEntries(selected) : []);
@@ -191,8 +209,19 @@ export function KnowledgePage({
     </button>
   );
 
+  if (scope && (!loaded || !tables.length))
+    return loaded ? (
+      <div className={mergeClasses(s.panel, s.empty)}>
+        <Text>No knowledge yet</Text>
+        <Button appearance="primary" onClick={scope.choose}>
+          Choose
+        </Button>
+      </div>
+    ) : null;
+
   return (
     <div className={s.page}>
+      {!scope && (
       <div className={s.top}>
         <Text as="h1" size={600} weight="semibold">
           Knowledge
@@ -205,6 +234,7 @@ export function KnowledgePage({
           onChange={(_, d) => setQuery(d.value)}
         />
       </div>
+      )}
 
       {embedding?.state === "downloading" && (
         <div className={s.setup}>
@@ -219,13 +249,19 @@ export function KnowledgePage({
             <Database20Regular color="#0f6cbd" />
             My workspace
           </div>
-          <div className={s.group}>SHARED</div>
+          {(!scope || shared.length > 0) && <div className={s.group}>SHARED</div>}
           {shared.map(tableButton)}
-          <div className={s.group}>AGENT TABLES</div>
-          {agent.length ? agent.map(tableButton) : <div className={s.group} style={{ fontWeight: 400 }}>None yet</div>}
-          <Button className={s.newTable} appearance="subtle" icon={<Add20Regular />} onClick={() => setNewTable(true)}>
-            New table
-          </Button>
+          {(!scope || agent.length > 0) && <div className={s.group}>AGENT TABLES</div>}
+          {agent.length ? agent.map(tableButton) : !scope && <div className={s.group} style={{ fontWeight: 400 }}>None yet</div>}
+          {scope ? (
+            <Button className={s.newTable} appearance="subtle" onClick={scope.choose}>
+              Choose
+            </Button>
+          ) : (
+            <Button className={s.newTable} appearance="subtle" icon={<Add20Regular />} onClick={() => setFilling("new")}>
+              New knowledge base
+            </Button>
+          )}
         </nav>
 
         <div className={s.content}>
@@ -263,9 +299,13 @@ export function KnowledgePage({
                   {table.kind === "shared" ? "Shared" : "Agent"}
                 </Badge>
                 <span className={s.grow} />
+                <Button icon={<Sparkle20Regular />} onClick={() => setFilling(table)}>
+                  Add with AI
+                </Button>
                 <Button appearance="primary" icon={<Add20Regular />} onClick={() => setDrawer({ open: true, entry: null })}>
                   New entry
                 </Button>
+                {!scope && (
                 <Tooltip
                   content={table.entryCount ? "Delete its entries first" : "Delete table"}
                   relationship="label"
@@ -276,14 +316,23 @@ export function KnowledgePage({
                     onClick={() => void deleteTable()}
                   />
                 </Tooltip>
+                )}
               </div>
 
               {entries.length === 0 ? (
                 <div className={s.empty}>
                   <Text>No entries yet</Text>
-                  <Button icon={<Add20Regular />} onClick={() => setDrawer({ open: true, entry: null })}>
-                    Add the first one
-                  </Button>
+                  <div className={s.emptyActions}>
+                    <Button icon={<Add20Regular />} onClick={() => setDrawer({ open: true, entry: null })}>
+                      Add the first one
+                    </Button>
+                    <UploadFiles
+                      onFiles={(files) => {
+                        void uploadInto(table.id, files);
+                        setFilling(table);
+                      }}
+                    />
+                  </div>
                 </div>
               ) : (
                 <Table aria-label={`${table.name} entries`}>
@@ -303,7 +352,10 @@ export function KnowledgePage({
                         onClick={() => setDrawer({ open: true, entry: e })}
                         onKeyDown={(ev) => ev.key === "Enter" && setDrawer({ open: true, entry: e })}
                       >
-                        <TableCell>{e.title}</TableCell>
+                        <TableCell>
+                          {e.title}
+                          {e.file && <DocumentRegular className={s.doc} role="img" aria-label={`From ${e.file}`} title={`From ${e.file}`} />}
+                        </TableCell>
                         <TableCell>v{e.version}</TableCell>
                         <TableCell>{timeAgo(e.updatedAt)}</TableCell>
                       </TableRow>
@@ -313,7 +365,7 @@ export function KnowledgePage({
               )}
             </section>
           ) : (
-            <div className={mergeClasses(s.panel, s.empty)}>Create a table to start</div>
+            <div className={mergeClasses(s.panel, s.empty)}>Create a knowledge base to start</div>
           )}
         </div>
       </div>
@@ -326,16 +378,22 @@ export function KnowledgePage({
         toasterId={toasterId}
         onClose={() => setDrawer({ open: false, entry: null })}
         onChanged={() => void refresh()}
-      />
-      <NewTableDialog
-        open={newTable}
-        onClose={() => setNewTable(false)}
-        onCreated={(t) => {
-          setNewTable(false);
-          notify(`Table ${t.name} created`);
-          void loadTables().then(() => setSelected(t.id));
+        onUploaded={(tableId) => {
+          setDrawer({ open: false, entry: null });
+          const into = tables.find((t) => t.id === tableId);
+          if (into) setFilling(into);
         }}
       />
+      {filling && (
+        <KnowledgeDialog
+          table={filling === "new" ? undefined : filling}
+          toasterId={toasterId}
+          onClose={() => setFilling(null)}
+          onDone={(t) => {
+            void refresh().then(() => setSelected(t.id));
+          }}
+        />
+      )}
     </div>
   );
 }

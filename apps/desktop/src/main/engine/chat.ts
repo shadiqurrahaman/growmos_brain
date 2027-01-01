@@ -6,6 +6,7 @@ import { providerOf, toUserError, type AiService } from "./ai";
 import type { Db } from "./db";
 import { UserError, type KnowledgeStore } from "./knowledge";
 import { buildSystemPrompt, NO_OWNER, NO_SETUP, type OwnerContext, type PromptKnowledge, type SetupContext } from "./prompt";
+import { endOfTurn, NO_TOOLS, TOOL_LOOP, textOf, type ToolProvider, type TurnTools } from "./tools";
 
 const MAX_MESSAGE_CHARS = 20_000;
 const HISTORY_MESSAGES = 20;
@@ -71,6 +72,8 @@ export class ChatService {
   ownerContext: () => OwnerContext = () => NO_OWNER;
   /** The plugin setup answers of an agent; set by the plugin service. */
   pluginSetup: (agentId: string) => SetupContext = () => NO_SETUP;
+  /** A normal agent's tools for one turn; set by the tool service. The master never gets these. */
+  toolbox: ToolProvider = NO_TOOLS;
 
   constructor(
     private db: Db,
@@ -194,6 +197,7 @@ export class ChatService {
       const agent = this.agents.require(a.agentId);
       let instructions: string;
       let tools: ToolSet | undefined;
+      let turn: TurnTools | null = null;
       if (agent.kind === "master" && this.master) {
         // The master reads every knowledge table and the team record; it can propose a plan.
         const prep = await this.master.prepare({ text: a.text, history: a.history });
@@ -216,12 +220,18 @@ export class ChatService {
         }
         sources = hits.map((h) => ({ entryId: h.entryId, tableName: h.tableName, title: h.title }));
         instructions = buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext(), setup.text);
+        turn = agent.kind === "agent" ? this.toolbox(agent.id, { chatId: a.chatId, messageId: a.assistantId }) : null;
+        if (turn) {
+          tools = turn.tools;
+          instructions += `\n\n${turn.prompt}`;
+        }
       }
 
       const result = streamText({
         model: a.model,
         instructions,
         ...(tools ? { tools } : {}),
+        ...(turn ? TOOL_LOOP : {}),
         messages: [...a.history, { role: "user", content: a.text }],
         abortSignal: a.signal,
         maxRetries: 1,
@@ -240,7 +250,7 @@ export class ChatService {
           tokensOut = totalUsage?.outputTokens ?? 0;
         },
       });
-      for await (const delta of result.textStream) {
+      for await (const delta of textOf(result.stream)) {
         content += delta;
         if (Date.now() - lastSave >= SAVE_EVERY_MS) {
           lastSave = Date.now();
@@ -248,7 +258,8 @@ export class ChatService {
         }
         this.onEvent({ type: "delta", chatId: a.chatId, messageId: a.assistantId, text: delta });
       }
-      if (tools && this.master && !a.signal.aborted && !streamError) {
+      ({ content, error: streamError } = endOfTurn(turn, content, streamError, a.signal.aborted));
+      if (tools && !turn && this.master && !a.signal.aborted && !streamError) {
         const calls = (await result.toolCalls).map((c) => ({
           toolName: String(c.toolName),
           input: (c as { input?: unknown }).input,

@@ -1,6 +1,5 @@
 import { Button, makeStyles, Popover, PopoverSurface, PopoverTrigger, Text, tokens } from "@fluentui/react-components";
 import {
-  Bot24Regular,
   CheckmarkCircle20Filled,
   CheckmarkCircle24Regular,
   ChevronRight20Regular,
@@ -8,15 +7,19 @@ import {
   ClipboardTaskListLtr24Regular,
   Flash24Regular,
   PersonInfo24Regular,
+  PuzzlePiece24Regular,
   Rocket20Regular,
 } from "@fluentui/react-icons";
 import type { Agent, AiStatus, MasterInfo } from "@growmos/shared";
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { PageId } from "../App";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { MasterChat } from "../components/MasterChat";
 import { openInterview, reminderVisible, useInterview } from "../components/interview";
 import { errorText, useNotify } from "../components/notify";
+import { usePlugins } from "../components/plugins";
+import { Tile } from "../components/Tile";
+import { allPluginScreens } from "../plugins";
 import { TaskDrawer } from "../components/TaskDrawer";
 import { WAITING_CHANGED } from "../components/waiting";
 
@@ -33,34 +36,6 @@ const useStyles = makeStyles({
   top: { display: "flex", alignItems: "center", gap: "12px" },
   grow: { flex: "1" },
   tiles: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "12px", flex: "none" },
-  tile: {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    padding: "10px 14px",
-    font: "inherit",
-    textAlign: "left",
-    cursor: "pointer",
-    color: tokens.colorNeutralForeground1,
-    background: "#ffffff",
-    border: `1px solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusXLarge,
-    ":hover": { boxShadow: "inset 0 0 0 1px #0f6cbd", background: "#f5faff" },
-  },
-  tileIcon: {
-    width: "40px",
-    height: "40px",
-    flex: "none",
-    borderRadius: "10px",
-    background: "#ebf3fc",
-    color: "#0f548c",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tileWarn: { background: "#fdf3e9", color: "#8a3b06" },
-  value: { fontSize: "24px", fontWeight: 600, lineHeight: "28px" },
-  label: { color: tokens.colorNeutralForeground3, fontSize: "13px" },
   steps: { display: "flex", flexDirection: "column", minWidth: "260px", margin: "-8px" },
   step: {
     display: "flex",
@@ -105,12 +80,10 @@ const useStyles = makeStyles({
 export function HomePage({
   go,
   goTasks,
-  newAgent,
   toasterId,
 }: {
   go: (p: PageId, table?: string) => void;
   goTasks: (filter: string) => void;
-  newAgent: () => void;
   toasterId: string;
 }) {
   const notify = useNotify(toasterId);
@@ -121,6 +94,7 @@ export function HomePage({
   const [agents, setAgents] = useState<Agent[]>([]);
   const [counts, setCounts] = useState({ working: 0, review: 0, waiting: 0 });
   const [loaded, setLoaded] = useState(false);
+  const enabled = new Set(usePlugins()?.filter((p) => p.state === "enabled").map((p) => p.id));
   const [openTask, setOpenTask] = useState<string | null>(null);
 
   const loadAgents = useCallback(() => {
@@ -158,9 +132,11 @@ export function HomePage({
 
   useEffect(() => {
     const off = window.growmos.tasks.onEvent(() => loadCounts());
+    const offWaiting = window.growmos.tasks.onWaiting(() => loadCounts());
     window.addEventListener(WAITING_CHANGED, loadCounts);
     return () => {
       off();
+      offWaiting();
       window.removeEventListener(WAITING_CHANGED, loadCounts);
     };
   }, [loadCounts]);
@@ -175,7 +151,7 @@ export function HomePage({
       interview: true,
     },
     { label: "Add AI key", done: ai?.hasKey ?? false, page: "settings" as PageId, table: undefined },
-    { label: "Create your first agent", done: agents.length > 0, page: "agents" as PageId, table: undefined, create: true },
+    { label: "Add your first plugin", done: agents.length > 0, page: "plugins" as PageId, table: undefined },
   ];
   const doneCount = steps.filter((x) => x.done).length;
 
@@ -196,7 +172,7 @@ export function HomePage({
             <PopoverSurface>
               <div className={s.steps}>
                 {steps.map((st) => (
-                  <button key={st.label} className={s.step} onClick={() => (st.interview ? openInterview() : st.create ? newAgent() : go(st.page, st.table))}>
+                  <button key={st.label} className={s.step} onClick={() => (st.interview ? openInterview() : go(st.page, st.table))}>
                     {st.done ? <CheckmarkCircle20Filled color="#107c10" /> : <Circle20Regular />}
                     <span className={s.stepGrow}>{st.label}</span>
                     {st.interview && !st.done ? <span style={{ color: "#0f548c", fontWeight: 600 }}>Continue</span> : <ChevronRight20Regular />}
@@ -232,10 +208,19 @@ export function HomePage({
       )}
 
       <div className={s.tiles}>
-        <Tile icon={<Bot24Regular />} label="Agents" value={agents.length} onClick={() => go("agents")} />
+        <Tile icon={<PuzzlePiece24Regular />} label="Plugins" value={enabled.size} onClick={() => go("plugins")} />
         <Tile icon={<Flash24Regular />} label="Working" value={counts.working} onClick={() => goTasks("working")} />
         <Tile icon={<ClipboardTaskListLtr24Regular />} label="Ready for review" value={counts.review} onClick={() => goTasks("review")} />
         <Tile icon={<CheckmarkCircle24Regular />} label="Waiting for you" value={counts.waiting} warn={counts.waiting > 0} onClick={() => go("approvals")} />
+        {allPluginScreens.map(
+          ([id, p]) =>
+            p.HomeTile &&
+            enabled.has(id) && (
+              <ErrorBoundary key={id} fallback={null}>
+                <p.HomeTile />
+              </ErrorBoundary>
+            ),
+        )}
       </div>
 
       <ErrorBoundary>
@@ -253,18 +238,5 @@ export function HomePage({
         <TaskDrawer taskId={openTask} toasterId={toasterId} onClose={() => setOpenTask(null)} onAgentsChanged={loadAgents} />
       </ErrorBoundary>
     </div>
-  );
-}
-
-function Tile({ icon, label, value, warn, onClick }: { icon: ReactElement; label: string; value: number; warn?: boolean; onClick: () => void }) {
-  const s = useStyles();
-  return (
-    <button className={s.tile} onClick={onClick} aria-label={`${label} ${value}`}>
-      <span className={warn ? `${s.tileIcon} ${s.tileWarn}` : s.tileIcon}>{icon}</span>
-      <span>
-        <div className={s.value}>{value}</div>
-        <div className={s.label}>{label}</div>
-      </span>
-    </button>
   );
 }

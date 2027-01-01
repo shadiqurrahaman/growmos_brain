@@ -4,6 +4,11 @@
  * whose shape is `GrowmosApi` below.
  */
 
+import type { OutreachApi } from "./plugins/outreach";
+
+// The types of each plugin live in their own file.
+export * from "./plugins/outreach";
+
 export type KbTableKind = "shared" | "agent";
 
 export type KbTable = {
@@ -24,6 +29,8 @@ export type KbEntry = {
   version: number;
   updatedAt: string;
   updatedBy: string;
+  /** Name of the document it was taken from, when a copy is kept in the files folder. Open it with `kb.openFile`. */
+  file: string | null;
 };
 
 export type KbEntryVersion = {
@@ -381,8 +388,65 @@ export type WaitingCount = {
   plans: number;
   reviews: number;
   suggestions: number;
+  /** Action cards waiting for approval. */
+  actions: number;
+  /** What each plugin has waiting for the owner, by plugin id (only plugins with something). */
+  plugins: Record<string, number>;
   total: number;
 };
+
+// ── Agent tools and action cards ───────────────────────────────────────────
+
+/** "read" tools look something up; "propose" tools only make a card the owner approves. */
+export type ToolKind = "read" | "propose";
+
+export type AgentToolInfo = { name: string; label: string; kind: ToolKind; enabled: boolean };
+
+export type CardRow = { key: string; cells: Record<string, string>; include: boolean; ok: boolean; note: string };
+
+export type CardField = {
+  name: string;
+  label: string;
+  help?: string;
+  readonly?: boolean;
+} & (
+  | { type: "text" | "textarea"; value: string }
+  /** value is "YYYY-MM-DDTHH:MM" local time, or "". */
+  | { type: "datetime"; value: string }
+  | { type: "select"; value: string; options: { value: string; label: string }[] }
+  | { type: "items"; value: CardRow[]; columns: { key: string; label: string; editable?: boolean }[] }
+);
+
+export type CardPlan = {
+  title: string;
+  summary: string;
+  fields: CardField[];
+  approveLabel: string;
+  warnings: string[];
+  /** A reason it can't be approved as it is, or "". */
+  blocked: string;
+};
+
+export type ActionCardStatus = "proposed" | "approved" | "done" | "failed" | "rejected";
+
+export type ActionCard = CardPlan & {
+  id: string;
+  agentId: string;
+  chatId: string | null;
+  messageId: string | null;
+  taskId: string | null;
+  tool: string;
+  status: ActionCardStatus;
+  /** What happened, once done or failed. */
+  result: string | null;
+  /** A `done` card that left something out (skipped, not moved, not stopped, not resumed). */
+  partly: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** The owner's changes by field name: a text, or for rows which are ticked and their edited cells. */
+export type CardEdits = Record<string, string | { key: string; include: boolean; cells?: Record<string, string> }[]>;
 
 // ── Plugins ───────────────────────────────────────────────────────────────
 
@@ -408,6 +472,10 @@ export type PluginSetupQuestion = {
 };
 
 export type PluginInfo = {
+  /** Names of the knowledge bases its agent reads; [] before it was enabled. */
+  knowledge: string[];
+  /** At least one of them has an entry. */
+  knowledgeReady: boolean;
   id: string;
   name: string;
   /** One short line. */
@@ -487,7 +555,59 @@ export type RecommendedModel = {
   completionPrice: number | null;
 };
 
-export type GrowmosApi = {
+/** One line of a helper chat that isn't stored. */
+export type ChatLine = { from: "you" | "ai"; text: string };
+
+/** An entry the main agent proposes for a knowledge base. Nothing is saved until the owner adds it. */
+export type KbProposal = {
+  /** Stable within one window, so a later answer can change it. */
+  key: string;
+  title: string;
+  content: string;
+  /** The page it comes from; null = from what the owner said. */
+  sourceUrl: string | null;
+  /** Numbers, prices, addresses or names in it that stand neither on the page nor in the owner's words. */
+  unproven: string[];
+  /** An entry of this knowledge base about the same thing: adding makes a new version of it. */
+  replaces: { entryId: string; title: string; version: number } | null;
+  /** The uploaded document it is a part of (see `kb.readFiles`); null or missing for anything else. */
+  file?: { id: string; name: string } | null;
+};
+
+/** One document the owner uploaded. Its text is split into parts an agent can read whole, in the document's own words. */
+export type KbFileRead = {
+  /** Keeps the document at hand until it is added or GrowMos closes. */
+  id: string;
+  name: string;
+  /** Empty when it couldn't be read. */
+  proposals: KbProposal[];
+  /** Why it couldn't be read, or what was left out, in plain words. */
+  problem: string | null;
+};
+
+export type KbHelpInput = {
+  /** The knowledge base to add to; missing for a new one. */
+  tableId?: string;
+  /** The name typed so far for a new one. */
+  name?: string;
+  /** The last one is the owner's. Links in it are read. */
+  messages: ChatLine[];
+  /** What is on screen now, with the owner's edits. */
+  proposals: KbProposal[];
+};
+
+export type KbHelp = {
+  reply: string;
+  /** A name for a new knowledge base, when the owner gave none. */
+  name: string | null;
+  /** The whole new list; null = nothing changed (a question or an answer). */
+  proposals: KbProposal[] | null;
+  /** Every link that was asked for, with the pages read, or why it couldn't be read. */
+  links: { url: string; pages: number; problem: string | null }[];
+};
+
+/** The base. Each plugin adds its own part, see GrowmosApi at the end. */
+export type BaseApi = {
   app: {
     info(): Promise<AppInfo>;
     openFilesFolder(): Promise<void>;
@@ -511,6 +631,17 @@ export type GrowmosApi = {
     history(entryId: string): Promise<KbEntryVersion[]>;
     restore(entryId: string, version: number): Promise<KbEntry>;
     search(query: string, limit?: number): Promise<SearchHit[]>;
+    /** The main agent helps to fill a knowledge base, also from web links. Saves nothing. Takes as long as the AI does. */
+    help(input: KbHelpInput): Promise<KbHelp>;
+    /** Adds what the owner ticked, all or nothing; without `tableId` the knowledge base is made first. */
+    addProposals(input: { tableId?: string; name?: string; proposals: KbProposal[] }): Promise<{ table: KbTable; added: number }>;
+    /**
+     * Reads documents (.pdf, .docx, .doc, .md, .txt) on this PC, without AI, and saves nothing. One result per file, in
+     * the same order. `tableId`: the knowledge base they are for, to find entries they update.
+     */
+    readFiles(files: { name: string; data: ArrayBuffer }[], tableId?: string): Promise<KbFileRead[]>;
+    /** Opens the kept document of an entry in its usual program. */
+    openFile(entryId: string): Promise<void>;
   };
   embeddings: {
     status(): Promise<EmbeddingStatus>;
@@ -603,6 +734,8 @@ export type GrowmosApi = {
     /** Pending plans + tasks in review + pending suggestions. */
     waitingCount(): Promise<WaitingCount>;
     onEvent(listener: (event: TasksEvent) => void): () => void;
+    /** Pushed when something of a plugin or an action card starts or stops waiting for the owner. */
+    onWaiting(listener: (waiting: WaitingCount) => void): () => void;
   };
   plugins: {
     list(): Promise<PluginInfo[]>;
@@ -615,10 +748,26 @@ export type GrowmosApi = {
      * before the plugin was enabled, for empty text, and for a stale `baseVersion`.
      */
     answer(id: string, questionId: string, text: string, baseVersion?: number): Promise<PluginInfo>;
+    /** Which knowledge bases (table names) the plugin's agent reads: a new version of its role card. Its own one always stays. */
+    setKnowledge(id: string, tables: string[]): Promise<PluginInfo>;
     /** Marks an open question skipped (an answered one is left as it is). */
     skip(id: string, questionId: string): Promise<PluginInfo>;
     /** Pushed with the full list when state, agent names, setup answers or open task counts change. */
     onChanged(listener: (plugins: PluginInfo[]) => void): () => void;
+  };
+  actions: {
+    list(filter?: { status?: ActionCardStatus; chatId?: string; messageId?: string; taskId?: string; agentId?: string }): Promise<ActionCard[]>;
+    get(id: string): Promise<ActionCard | null>;
+    /** Checks everything again with the owner's edits, then does it once. A blocked card is refused and stays proposed. */
+    approve(id: string, edits?: CardEdits): Promise<ActionCard>;
+    reject(id: string): Promise<ActionCard>;
+    /** Pushed when an action card is proposed, settled or planned again. */
+    onChanged(listener: () => void): () => void;
+  };
+  agentTools: {
+    /** The tools this agent gets from its plugin (empty for other agents). */
+    list(agentId: string): Promise<AgentToolInfo[]>;
+    set(agentId: string, name: string, enabled: boolean): Promise<AgentToolInfo[]>;
   };
   updates: {
     status(): Promise<UpdateStatus>;
@@ -650,6 +799,9 @@ export type GrowmosApi = {
     onChanged(listener: (status: InterviewStatus) => void): () => void;
   };
 };
+
+/** Everything the screens can call: the base and the plugins. */
+export type GrowmosApi = BaseApi & OutreachApi;
 
 /** Table and folder names: lowercase letters, digits and underscores, like "post_generation". */
 export const TABLE_NAME = /^[a-z][a-z0-9_]{1,39}$/;

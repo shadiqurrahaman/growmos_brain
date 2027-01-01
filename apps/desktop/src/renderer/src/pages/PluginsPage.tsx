@@ -12,9 +12,9 @@ import {
 } from "@fluentui/react-components";
 import { MoreHorizontal20Regular, Power20Regular, Settings20Regular } from "@fluentui/react-icons";
 import type { PluginInfo } from "@growmos/shared";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorText, useNotify } from "../components/notify";
-import { ignoreRepeatClick, openAgentPage, openPluginSetup, useEnablePlugin, usePluginList } from "../components/plugins";
+import { ignoreRepeatClick, openPlugin, openPluginSetup, useEnablePlugin, usePluginList } from "../components/plugins";
 import { PluginIcon, PluginStateChip } from "../components/pluginUi";
 import { StopAgentDialog } from "../components/StopAgentDialog";
 import { pingWaiting } from "../components/waiting";
@@ -49,6 +49,13 @@ export function PluginsPage({ toasterId }: { toasterId: string }) {
   const [disabling, setDisabling] = useState(false);
   const confirm = plugins?.find((p) => p.id === confirmId);
 
+  // Arriving here after a disabled plugin's page went away: the keyboard starts at the heading.
+  const heading = useRef<HTMLElement>(null);
+  const loaded = plugins !== null;
+  useEffect(() => {
+    if (loaded && document.activeElement === document.body) heading.current?.focus();
+  }, [loaded]);
+
   async function disable(p: PluginInfo) {
     setDisabling(true);
     try {
@@ -67,7 +74,7 @@ export function PluginsPage({ toasterId }: { toasterId: string }) {
     return (
       <div className={s.page}>
         <Text as="h1" size={600} weight="semibold">
-          Plugins
+          Add plugin
         </Text>
         <div className={s.foot} role="alert">
           <Text>Couldn't load plugins</Text>
@@ -80,13 +87,11 @@ export function PluginsPage({ toasterId }: { toasterId: string }) {
 
   return (
     <div className={s.page}>
-      <Text as="h1" size={600} weight="semibold">
-        Plugins
+      <Text as="h1" size={600} weight="semibold" tabIndex={-1} ref={heading} data-focus-home>
+        Add plugin
       </Text>
       <div className={s.grid}>
         {plugins.map((p) => {
-          const agent = p.agents[0];
-          const answered = p.setup.length - p.setupPending;
           return (
             <section key={p.id} className={s.tile} aria-label={p.name} onClickCapture={ignoreRepeatClick}>
               <div className={s.head}>
@@ -98,9 +103,9 @@ export function PluginsPage({ toasterId }: { toasterId: string }) {
               <span className={s.summary}>{p.summary}</span>
               <div className={s.chips}>
                 <PluginStateChip state={p.state} />
-                {p.state === "enabled" && p.setupPending > 0 && (
+                {p.state === "enabled" && !p.knowledgeReady && (
                   <Button size="small" shape="circular" onClick={() => openPluginSetup(p.id)}>
-                    {`Setup ${answered}/${p.setup.length}`}
+                    Setup
                   </Button>
                 )}
               </div>
@@ -111,18 +116,16 @@ export function PluginsPage({ toasterId }: { toasterId: string }) {
                     icon={busy === p.id ? <Spinner size="tiny" /> : undefined}
                     disabledFocusable={busy !== null}
                     aria-label={`Enable ${p.name}`}
-                    onClick={(e) => !busy && void enable(p, e.currentTarget.closest("section"))}
+                    onClick={(e) => !busy && void enable(p, e.currentTarget.closest("section"), true)}
                   >
                     Enable
                   </Button>
                 )}
                 {p.state === "enabled" && (
                   <>
-                    {agent && (
-                      <Button appearance="primary" data-plugin-open aria-label={`Open ${p.name}`} onClick={() => openAgentPage(agent.id)}>
-                        Open
-                      </Button>
-                    )}
+                    <Button appearance="primary" data-plugin-open aria-label={`Open ${p.name}`} onClick={() => openPlugin(p.id)}>
+                      Open
+                    </Button>
                     <span className={s.grow} />
                     <Menu positioning="below-end">
                       <MenuTrigger disableButtonEnhancement>
@@ -130,11 +133,9 @@ export function PluginsPage({ toasterId }: { toasterId: string }) {
                       </MenuTrigger>
                       <MenuPopover>
                         <MenuList>
-                          {p.setup.length > 0 && (
-                            <MenuItem icon={<Settings20Regular />} onClick={() => openPluginSetup(p.id)}>
-                              Setup
-                            </MenuItem>
-                          )}
+                          <MenuItem icon={<Settings20Regular />} onClick={() => openPluginSetup(p.id)}>
+                            Setup
+                          </MenuItem>
                           <MenuItem icon={<Power20Regular />} onClick={() => setConfirmId(p.id)}>
                             Disable
                           </MenuItem>

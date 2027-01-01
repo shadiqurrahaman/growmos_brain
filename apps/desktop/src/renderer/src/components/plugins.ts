@@ -5,6 +5,8 @@ import { pingWaiting } from "./waiting";
 
 const OPEN_SETUP = "growmos:open-plugin-setup";
 const OPEN_AGENT = "growmos:open-agent";
+const OPEN_PLUGIN = "growmos:open-plugin";
+const OPEN_SETTINGS = "growmos:open-settings";
 
 const emit = (name: string, detail: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }));
 function listen<T>(name: string, fn: (detail: T) => void): () => void {
@@ -21,6 +23,14 @@ export const onOpenPluginSetup = (fn: (request: SetupRequest) => void) => listen
 /** Goes to an agent's page from anywhere (App listens). */
 export const openAgentPage = (agentId: string) => emit(OPEN_AGENT, agentId);
 export const onOpenAgentPage = (fn: (agentId: string) => void) => listen(OPEN_AGENT, fn);
+
+export type PluginPlace = { pluginId: string; tab?: string; section?: string };
+/** Goes to a plugin's page: on `tab`, else the one looked at last (App listens). */
+export const openPlugin = (pluginId: string, tab?: string, section?: string) => emit(OPEN_PLUGIN, { pluginId, tab, section });
+export const onOpenPlugin = (fn: (place: PluginPlace) => void) => listen(OPEN_PLUGIN, fn);
+/** Goes to the general Settings (AI keys). */
+export const openGeneralSettings = () => emit(OPEN_SETTINGS, null);
+export const onOpenGeneralSettings = (fn: () => void) => listen<null>(OPEN_SETTINGS, fn);
 
 /**
  * For `onClickCapture` where a click replaces what is under the pointer (a button swapped in place, a dialog
@@ -64,17 +74,18 @@ export function usePluginList(): { plugins: PluginInfo[] | null; failed: boolean
 
 export const usePlugins = (): PluginInfo[] | null => usePluginList().plugins;
 
-/** Turns a plugin on. The first time it goes straight on to the setup questions. */
+/** Turns a plugin on. The first time it goes straight on to its setup; `open` goes to its page as well. */
 export function useEnablePlugin(notify: (message: string, intent?: "success" | "error") => void) {
   const [busy, setBusy] = useState<string | null>(null);
   const enable = useCallback(
-    async (plugin: PluginInfo, from?: HTMLElement | null) => {
+    async (plugin: PluginInfo, from?: HTMLElement | null, open?: boolean) => {
       setBusy(plugin.id);
       try {
-        const after = await window.growmos.plugins.enable(plugin.id);
+        await window.growmos.plugins.enable(plugin.id);
         pingWaiting();
         notify(`${plugin.name} enabled`);
-        if (plugin.state === "available" && after.setupPending > 0) openPluginSetup(plugin.id, from);
+        if (open) openPlugin(plugin.id);
+        if (plugin.state === "available") openPluginSetup(plugin.id, from);
       } catch (err) {
         notify(errorText(err), "error");
       } finally {

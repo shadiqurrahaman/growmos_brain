@@ -11,3 +11,28 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (days < 7) return `${days} days ago`;
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** "3 Jan 10:00" in the PC's local time (with the year when it is not this one). */
+export function formatWhen(iso: string): string {
+  const d = new Date(iso);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year })} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** The value of a date-time field, local time. */
+export const toLocalInput = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
+/** A local "YYYY-MM-DDTHH:MM" that is a real moment; anything else (words, 30 February) is null. */
+export function localDate(value: string): Date | null {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/.exec(value);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  return toLocalInput(d.toISOString()) === value ? d : null;
+}
+
+export const isFuture = (iso: string) => new Date(iso).getTime() > Date.now();

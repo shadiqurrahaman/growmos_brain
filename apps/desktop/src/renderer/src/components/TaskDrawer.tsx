@@ -28,6 +28,7 @@ import type { Agent, TaskDetail } from "@growmos/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { timeAgo } from "../time";
 import { errorText, useNotify } from "./notify";
+import { ActionCardView, useActionCards } from "./ActionCardView";
 import { SafeMarkdown } from "./Markdown";
 import { DueChip, StatusChip } from "./taskUi";
 
@@ -92,6 +93,7 @@ export function TaskDrawer({
   const [assignTo, setAssignTo] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const seq = useRef(0);
+  const cards = useActionCards({ taskId: taskId ?? undefined }, (message) => notify(message, "error"));
 
   const load = useCallback(async () => {
     if (!taskId) return;
@@ -231,6 +233,10 @@ export function TaskDrawer({
                 </div>
               </div>
             )}
+
+            {cards.map((card) => (
+              <ActionCardView key={card.id} card={card} toasterId={toasterId} />
+            ))}
 
             {d.status === "review" && (
               <div className={s.sendBack}>

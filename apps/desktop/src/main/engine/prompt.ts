@@ -14,17 +14,51 @@ export type SetupContext = { text: string; entryIds: string[] };
 export const NO_SETUP: SetupContext = { text: "", entryIds: [] };
 
 /** What the master is told about one plugin. */
-export type PluginCatalogLine = { id: string; name: string; summary: string; state: PluginState; agentIds: string[] };
+export type PluginCatalogLine = {
+  id: string;
+  name: string;
+  summary: string;
+  state: PluginState;
+  agentIds: string[];
+  /** Knowledge bases its agent reads (set up by picking them; there are no questions). */
+  knowledge?: string[];
+};
 
-/** Data fences must not be closable from inside the data. */
+/** A fence tag, opening or closing, as it begins: what follows up to its ">" holds no "<". */
+const FENCE = /^<\s{0,20}\/?\s{0,20}(?:team-record|knowledge|previous-result|owner-profile|plugin-setup|tool-data|lead-data|conversation|their-mail|current-email|search-answer|sources|web-page|current-list|saved-entries)\b/i;
+/** Longer than the longest possible beginning of a fence tag. */
+const FENCE_START = 80;
+
+/**
+ * Data fences must not be closable from inside the data. One pass: the text comes from strangers, so nothing is read
+ * again and again. A tag that only appears once another is taken out ("</owner</owner-profile>-profile>") is found
+ * too, because each ">" is matched against the last "<" of what has been kept so far.
+ */
 export function stripFences(s: string): string {
-  const re = /<\s*\/?\s*(team-record|knowledge|previous-result|owner-profile|plugin-setup)\b[^>]*>/gi;
-  // Repeat until stable: "</owner</owner-profile>-profile>" must not rebuild a tag after one pass.
-  for (let prev = ""; prev !== s; ) {
-    prev = s;
-    s = s.replace(re, "");
+  if (!s.includes("<")) return s;
+  const kept: string[] = [];
+  /** Where in `kept` a "<" stands that no kept ">" has closed yet. */
+  const open: number[] = [];
+  for (const piece of s.split(/([<>])/)) {
+    if (!piece) continue;
+    if (piece === "<") open.push(kept.length);
+    else if (piece === ">") {
+      const from = open.at(-1);
+      if (from !== undefined) {
+        let start = "";
+        for (let i = from; i < kept.length && start.length < FENCE_START; i++) start += kept[i]!.slice(0, FENCE_START);
+        if (FENCE.test(start.length < FENCE_START ? `${start}>` : start)) {
+          kept.length = from;
+          open.pop();
+          continue;
+        }
+      }
+      // A ">" that stays: no "<" before it can make a tag any more.
+      open.length = 0;
+    }
+    kept.push(piece);
   }
-  return s;
+  return kept.join("");
 }
 
 /** The "## About the owner" section (empty when the owner has answered nothing yet). Placed before the knowledge. */

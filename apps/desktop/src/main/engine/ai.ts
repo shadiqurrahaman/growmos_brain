@@ -668,3 +668,19 @@ export function toUserError(err: unknown, provider: AiProvider = "openrouter"): 
   console.error("[ai] call failed, status", status ?? "none");
   return new UserError("The AI service had a problem. Please try again.");
 }
+
+export function statusOf(err: unknown): number | undefined {
+  for (let e: any = err, depth = 0; e && depth < 5; e = e.lastError ?? e.cause, depth++) {
+    if (e.statusCode) return e.statusCode;
+  }
+}
+
+/** A bad or missing key, or no credit: the owner has to fix it, trying again doesn't help. */
+export function needsOwner(err: unknown): boolean {
+  let message = "";
+  for (let e: any = err, depth = 0; e && depth < 5; e = e.lastError ?? e.cause, depth++) {
+    if (e.statusCode === 401 || e.statusCode === 402) return true;
+    message += ` ${e.message ?? ""} ${e.responseBody ?? ""}`;
+  }
+  return /API key not valid|API_KEY_INVALID|API key expired|credit balance|insufficient_quota/i.test(message);
+}

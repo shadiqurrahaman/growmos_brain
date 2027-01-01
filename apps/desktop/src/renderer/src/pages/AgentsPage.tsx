@@ -4,8 +4,7 @@ import type { Agent, AgentTemplate } from "@growmos/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentAvatar, shortModel } from "../components/AgentAvatar";
 import { errorText, useNotify } from "../components/notify";
-import { ignoreRepeatClick } from "../components/plugins";
-import { TemplateTiles } from "../components/TemplateTiles";
+import { ignoreRepeatClick, usePlugins } from "../components/plugins";
 import { pingWaiting } from "../components/waiting";
 import { timeAgo } from "../time";
 
@@ -30,7 +29,6 @@ const useStyles = makeStyles({
   cardHead: { display: "flex", alignItems: "center", gap: "10px" },
   chips: { display: "flex", gap: "6px", flexWrap: "wrap" },
   time: { fontSize: "12px", color: tokens.colorNeutralForeground3 },
-  empty: { display: "flex", flexDirection: "column", gap: "12px" },
   archived: { display: "flex", flexDirection: "column", gap: "8px", alignItems: "flex-start" },
   rows: {
     alignSelf: "stretch",
@@ -60,8 +58,8 @@ export function AgentsPage({
 }: {
   toasterId: string;
   openAgent: (id: string) => void;
-  /** Opens the New agent dialog, optionally on a template tile or "describe". */
-  newAgent: (initial?: string) => void;
+  /** Opens the New agent dialog. */
+  newAgent: () => void;
 }) {
   const s = useStyles();
   const notify = useNotify(toasterId);
@@ -74,6 +72,7 @@ export function AgentsPage({
   const page = useRef<HTMLDivElement>(null);
   const load = useCallback(() => window.growmos.agents.list({ includeArchived: true }).then(setAll), []);
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
+  const plugins = usePlugins();
 
   useEffect(() => {
     void load();
@@ -85,9 +84,12 @@ export function AgentsPage({
     focusNext.current = null;
   }, [all]);
 
-  if (!all) return null;
-  const agents = all.filter((a) => a.status === "active");
-  const archived = all.filter((a) => a.status !== "active");
+  if (!all || !plugins) return null;
+  // Agents that belong to a plugin live on its page.
+  const ofPlugins = new Set(plugins.flatMap((p) => p.agents.map((a) => a.id)));
+  const mine = all.filter((a) => !ofPlugins.has(a.id));
+  const agents = mine.filter((a) => a.status === "active");
+  const archived = mine.filter((a) => a.status !== "active");
   const name = (id: string | null) => templates.find((t) => t.id === id)?.name ?? null;
 
   async function restore(agent: Agent) {
@@ -113,7 +115,7 @@ export function AgentsPage({
     <div className={s.page} ref={page} onClickCapture={ignoreRepeatClick}>
       <div className={s.top}>
         <Text as="h1" size={600} weight="semibold">
-          Agents
+          My agents
         </Text>
         <Button appearance="primary" icon={<Add20Regular />} onClick={() => newAgent()}>
           New agent
@@ -121,10 +123,7 @@ export function AgentsPage({
       </div>
 
       {agents.length === 0 ? (
-        <div className={s.empty}>
-          <Text weight="semibold">No agents yet</Text>
-          <TemplateTiles templates={templates} onPick={(id) => newAgent(id)} />
-        </div>
+        <Text weight="semibold">No agents yet</Text>
       ) : (
         <div className={s.grid}>
           {agents.map((a) => (

@@ -27,6 +27,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { InterviewStrip } from "./InterviewStrip";
 import { errorText, useNotify } from "./notify";
+import { ActionCardView, useActionCards } from "./ActionCardView";
 import { SafeMarkdown } from "./Markdown";
 import { SuggestionCard } from "./SuggestionCard";
 import { pingWaiting } from "./waiting";
@@ -143,6 +144,7 @@ export function ChatTab({
     setMessages(messagesRef.current);
   }, []);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const cards = useActionCards({ chatId }, (message) => notify(message, "error"));
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const chatIdRef = useRef(chatId);
@@ -220,7 +222,7 @@ export function ChatTab({
 
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
-  }, [messages, suggestions.length]);
+  }, [messages, suggestions.length, cards.length]);
 
   const streaming = messages.some((m) => m.status === "streaming");
 
@@ -295,6 +297,11 @@ export function ChatTab({
                       {m.status === "streaming" ? <span style={{ whiteSpace: "pre-wrap" }}>{m.content}</span> : <SafeMarkdown text={m.content} />}
                       {m.status === "streaming" && <span className={s.caret} aria-label="Writing" />}
                     </div>
+                    {cards
+                      .filter((card) => card.messageId === m.id)
+                      .map((card) => (
+                        <ActionCardView key={card.id} card={card} toasterId={toasterId} />
+                      ))}
                     <div className={s.meta}>
                       {m.status === "error" && (
                         <span className={s.error}>

@@ -57,7 +57,16 @@ try {
     assert.ok(target, "the old entry is suggested for a question");
     await nav("Settings");
     await page.getByRole("region", { name: "Profile" }).getByRole("button", { name: `Edit: ${target.text}` }).click();
-    await dialog().getByText("From: Old bio").waitFor();
+    await dialog()
+      .getByText("From: Old bio")
+      .waitFor()
+      .catch(async (err) => {
+        // Failed twice for an unknown reason (Dec 2026): say what was there instead.
+        const now = (await status()).questions.filter((x) => x.suggestion).map((x) => x.id);
+        console.log(`\n  expected on "${target.id}", now suggested on: ${now.join(", ") || "none"}`);
+        console.log(`  dialogs: ${JSON.stringify((await page.getByRole("dialog").allInnerTexts()).map((t) => t.slice(0, 300)))}`);
+        throw err;
+      });
     assert.equal(await dialog().getByRole("textbox").inputValue(), "I run a small studio for founders.");
     await shot("67-suggestion");
     // An untouched suggestion is not saved by Finish later.

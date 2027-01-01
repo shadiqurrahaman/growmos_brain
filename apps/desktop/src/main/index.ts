@@ -1,19 +1,29 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, net, safeStorage, shell, Tray } from "electron";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { ActionCards } from "./engine/actions";
 import { AgentStore } from "./engine/agents";
 import { AiService } from "./engine/ai";
+import { workerRunner } from "./engine/documents/run";
+import { Documents } from "./engine/documents/service";
+import startDocumentReader from "./engine/documents/worker?nodeWorker";
 import { ChatService } from "./engine/chat";
 import { openDb } from "./engine/db";
 import { EmbeddingService } from "./engine/embeddings";
 import { registerIpc } from "./engine/ipc";
 import { InterviewService } from "./engine/interview";
+import { KbHelper } from "./engine/kbHelp";
 import { KnowledgeStore } from "./engine/knowledge";
 import { MasterService } from "./engine/master";
+import { fakeWeb } from "./engine/web/fakeWeb";
+import { realTransport } from "./engine/web/transport";
+import { PLUGIN_MODULES } from "./engine/plugins";
 import { PluginService } from "./engine/plugins/service";
+import type { PluginBase, PluginRuntime } from "./engine/plugins/types";
 import { SecretStore } from "./engine/secrets";
 import { SuggestionService } from "./engine/suggestions";
 import { TaskService } from "./engine/tasks";
+import { ToolService } from "./engine/tools";
 import electronUpdater from "electron-updater";
 import { Updater } from "./updater";
 
@@ -30,6 +40,7 @@ let quitting = false;
 let draining = false;
 let chatService: ChatService | null = null;
 let taskService: TaskService | null = null;
+let runtimes: (PluginRuntime & { id: string })[] = [];
 
 // Automated tests run with their own data folder, so they never touch (or lock out) the real app.
 if (process.env.GROWMOS_DATA_DIR) app.setPath("userData", process.env.GROWMOS_DATA_DIR);
@@ -91,12 +102,48 @@ async function start() {
   const plugins = new PluginService(db, store, agents, tasks);
   plugins.wire(chats, tasks, master);
 
+  const fake = process.env.GROWMOS_FAKE_AI === "1";
+  const webAccess = fake ? { web: fakeWeb(process.env.GROWMOS_FAKE_WEB_FILE), pauseMs: 0 } : { web: realTransport };
+  // Set once the screens are connected.
+  let pushWaiting = () => {};
+  const base: PluginBase = {
+    db,
+    agents,
+    store,
+    ai,
+    secrets,
+    filesFolder,
+    web: webAccess,
+    ownerContext: () => interview.ownerContext(),
+    setup: (agentId) => plugins.setupContext(agentId),
+    fetch: (url, init) => net.fetch(url, init),
+    openBrowser: (url) => shell.openExternal(url),
+    pickFiles: async (options) => {
+      const picked = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+      return picked.canceled ? [] : picked.filePaths;
+    },
+    testRun: fake,
+    changed: () => pushWaiting(),
+  };
+  runtimes = PLUGIN_MODULES.flatMap(({ manifest, create }) => (create ? [{ id: manifest.id, ...create(base) }] : []));
+  tasks.pluginWaiting = () => Object.fromEntries(runtimes.map((r) => [r.id, r.waiting?.() ?? 0]));
+  master.pluginRecords = () => runtimes.map((r) => r.teamRecord?.() ?? "").filter(Boolean);
+  const tools = new ToolService(db, agents, runtimes.flatMap((r) => r.tools ?? []));
+  tools.wire(chats, tasks);
+  const actions = new ActionCards(db, agents, tools);
+
   const updater = new Updater(() => (quitting = true), {
     isPackaged: app.isPackaged,
     autoUpdater: electronUpdater.autoUpdater as never,
   });
 
-  registerIpc({
+  const documents = new Documents(store, join(dataFolder, "uploads"), filesFolder, workerRunner(startDocumentReader), (path) =>
+    shell.openPath(path),
+  );
+
+  ({ pushWaiting } = registerIpc({
+    kbHelp: new KbHelper(store, agents, ai, webAccess, documents),
+    documents,
     store,
     agents,
     chats,
@@ -105,15 +152,19 @@ async function start() {
     tasks,
     interview,
     plugins,
+    runtimes,
+    actions,
+    tools,
     ai,
     embeddings,
     info: { version: app.getVersion(), dataFolder, filesFolder },
     updater,
     getWindow: () => win,
-  });
+  }));
 
   plugins.start(); // existing template agents become their plugin's agent
   tasks.start(); // agents pick up approved tasks (and unfinished ones from last time)
+  for (const r of runtimes) r.start?.();
   updater.start(); // checks for updates when installed (does nothing in dev)
 
   if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: true, args: ["--hidden"] });
@@ -156,7 +207,8 @@ function createWindow() {
 
   // Links to websites open in the normal browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https://")) void shell.openExternal(url);
+    // Company websites found by the lead finder can be plain http.
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   win.webContents.on("will-navigate", (e, url) => {
@@ -197,10 +249,13 @@ function createTray() {
 app.on("before-quit", (e) => {
   quitting = true;
   // Save the partial text of answers still being written before the app really quits.
-  if (!draining && (chatService?.hasRunning() || taskService?.hasRunning())) {
+  const busy = chatService?.hasRunning() || taskService?.hasRunning() || runtimes.some((r) => r.busy?.());
+  // Stops the plugins' timers at once; what is already on its way (an email) is waited for below.
+  const pluginsStopped = runtimes.map((r) => r.stop?.());
+  if (!draining && busy) {
     e.preventDefault();
     draining = true;
-    void Promise.allSettled([chatService?.stopAll(), taskService?.stopAll()]).finally(() => app.quit());
+    void Promise.allSettled([chatService?.stopAll(), taskService?.stopAll(), ...pluginsStopped]).finally(() => app.quit());
   }
 });
 // Keep running in the tray when the window is closed.

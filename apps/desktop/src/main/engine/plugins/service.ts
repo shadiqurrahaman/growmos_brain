@@ -57,9 +57,8 @@ export class PluginService {
     agents.onChange((agentId) => {
       if (this.db.prepare("SELECT 1 FROM plugin_agents WHERE agent_id = ?").get(agentId)) this.changed();
     });
-    store.onEntryChange((entryId) => {
-      if (this.db.prepare("SELECT 1 FROM plugin_answers WHERE entry_id = ?").get(entryId)) this.changed();
-    });
+    // Setup answers, and whether a plugin's knowledge has anything in it. Only real differences are pushed.
+    store.onEntryChange(() => this.changed());
     tasks.onTaskChange(() => this.changed());
   }
 
@@ -72,6 +71,11 @@ export class PluginService {
     chats.pluginSetup = (id) => this.setupContext(id);
     tasks.pluginSetup = (id) => this.setupContext(id);
     master.pluginCatalog = () => this.catalog();
+  }
+
+  /** A plugin's own writer gets the setup answers too. */
+  wireWriter(writer: { pluginSetup: (agentId: string) => SetupContext }) {
+    writer.pluginSetup = (id) => this.setupContext(id);
   }
 
   /** Start-up: existing agents are taken over (see adopt). Safe to run at every start. */
@@ -88,7 +92,7 @@ export class PluginService {
     return PLUGINS.map((p) => {
       const links = this.links(p.id);
       const agentIds = links.filter((l) => l.status === "active").map((l) => l.agent_id);
-      return { id: p.id, name: p.name, summary: p.summary, state: this.state(p, links), agentIds };
+      return { id: p.id, name: p.name, summary: p.summary, state: this.state(p, links), agentIds, knowledge: this.knowledge(p, links).names };
     });
   }
 
@@ -159,6 +163,27 @@ export class PluginService {
     return this.info(p);
   }
 
+  /** Which knowledge bases the plugin's agent reads; its own one always stays. */
+  setKnowledge(id: string, names: string[]): PluginInfo {
+    const p = this.require(id);
+    const agentId = this.links(p.id).find((l) => l.agent_key === p.agents[0]?.key)?.agent_id;
+    if (!agentId) throw new UserError("Turn on this plugin first.");
+    const agent = this.agents.require(agentId);
+    const wanted = [...new Set([agent.slug, ...(Array.isArray(names) ? names.map(String) : [])])];
+    const known = new Set(this.store.listTables().map((t) => t.name));
+    // The own table may have been deleted by the owner.
+    const unknown = wanted.find((n) => n !== agent.slug && !known.has(n));
+    if (unknown !== undefined) throw new UserError(`The knowledge table "${unknown.slice(0, 60)}" doesn't exist.`);
+    const now = agent.card.knowledgeTables;
+    const kept = wanted.filter((n) => known.has(n));
+    if (kept.length !== now.length || kept.some((n) => !now.includes(n))) {
+      this.quietly(() =>
+        this.agents.update({ id: agentId, baseVersion: agent.version, card: { knowledgeTables: kept }, reason: "Plugin setup" }),
+      );
+    }
+    return this.info(p);
+  }
+
   /** The current setup answers of the plugin this agent belongs to, for its prompts. */
   setupContext(agentId: string): SetupContext {
     const link = this.db.prepare("SELECT plugin_id FROM plugin_agents WHERE agent_id = ?").get(agentId) as { plugin_id: string } | undefined;
@@ -226,7 +251,10 @@ export class PluginService {
       `SELECT count(*) AS n FROM tasks WHERE status IN ('queued', 'working')
        AND agent_id IN (SELECT agent_id FROM plugin_agents WHERE plugin_id = ?)`,
     );
+    const knowledge = this.knowledge(p, links);
     return {
+      knowledge: knowledge.names,
+      knowledgeReady: knowledge.ready,
       id: p.id,
       name: p.name,
       summary: p.summary,
@@ -238,6 +266,14 @@ export class PluginService {
       setupPending: setup.filter((q) => q.status === "pending").length,
       openTasks: (open.get(p.id) as { n: number }).n,
     };
+  }
+
+  /** The knowledge of the plugin's agent, and whether any of it has an entry. */
+  private knowledge(p: PluginManifest, links: Link[]): { names: string[]; ready: boolean } {
+    const agentId = links.find((l) => l.agent_key === p.agents[0]?.key)?.agent_id;
+    const tables = new Map(this.store.listTables().map((t) => [t.name, t.entryCount]));
+    const names = agentId ? this.agents.require(agentId).card.knowledgeTables.filter((n) => tables.has(n)) : [];
+    return { names, ready: names.some((n) => tables.get(n)! > 0) };
   }
 
   private answerRows(pluginId: string): Map<string, AnswerRow> {

@@ -19,6 +19,7 @@ import { providerOf, toUserError, type AiService } from "./ai";
 import { tx, type Db } from "./db";
 import { TASK_RUN } from "./fakeModel";
 import { UserError, type KnowledgeStore } from "./knowledge";
+import { endOfTurn, NO_TOOLS, textOf, TOOL_LOOP, type ToolProvider } from "./tools";
 import { buildSystemPrompt, NO_OWNER, NO_SETUP, stripFences, type OwnerContext, type PromptKnowledge, type SetupContext } from "./prompt";
 
 /** At most this many tasks run at once, and only one per agent. */
@@ -111,6 +112,10 @@ export class TaskService {
   /** The plugin setup answers of an agent; set by the plugin service. */
   pluginSetup: (agentId: string) => SetupContext = () => NO_SETUP;
   private taskListeners: (() => void)[] = [];
+  /** What each plugin has waiting for the owner, by plugin id; set at start-up. */
+  pluginWaiting: () => Record<string, number> = () => ({});
+  /** The agent's tools for one run; set by the tool service. */
+  toolbox: ToolProvider = NO_TOOLS;
 
   /** Calls `fn` after a task changes (besides onEvent, which feeds the window). */
   onTaskChange(fn: () => void) {
@@ -440,7 +445,11 @@ export class TaskService {
     const plans = n("SELECT count(*) AS n FROM plans WHERE status = 'pending'");
     const reviews = n("SELECT count(*) AS n FROM tasks WHERE status = 'review'");
     const suggestions = n("SELECT count(*) AS n FROM suggestions WHERE status = 'pending'");
-    return { plans, reviews, suggestions, total: plans + reviews + suggestions };
+    // Only what the owner can act on now: nothing of a turned-off agent.
+    const actions = n("SELECT count(*) AS n FROM action_cards c JOIN agents a ON a.id = c.agent_id WHERE c.status = 'proposed' AND a.status = 'active'");
+    const plugins = Object.fromEntries(Object.entries(this.pluginWaiting()).filter(([, count]) => count > 0));
+    const theirs = Object.values(plugins).reduce((sum, count) => sum + count, 0);
+    return { plans, reviews, suggestions, actions, plugins, total: plans + reviews + suggestions + actions + theirs };
   }
 
   /** The most recent update-log lines of all tasks, newest first (the master reads these). */
@@ -540,9 +549,12 @@ export class TaskService {
         .prepare("INSERT INTO task_results (task_id, version, content, model, feedback, complete, created_at) VALUES (?, ?, '', ?, ?, 0, ?)")
         .run(id, version, modelId, previous ? feedback : null, now());
 
+      // Cards from an earlier run of this task are replaced by what this run proposes.
+      const turn = this.toolbox(agent.id, { taskId: id });
       const result = streamText({
         model,
-        instructions: `${TASK_RUN}\n${buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext(), setup.text)}\n\n${TASK_RULES}`,
+        ...(turn ? { tools: turn.tools, ...TOOL_LOOP } : {}),
+        instructions: `${TASK_RUN}\n${buildSystemPrompt(agent.name, agent.card, knowledge, this.ownerContext(), setup.text)}${turn ? `\n\n${turn.prompt}` : ""}\n\n${TASK_RULES}`,
         messages: [{ role: "user", content: taskMessage(row, previous && feedback ? { content: previous.content, feedback } : null) }],
         abortSignal: signal,
         maxRetries: 1,
@@ -561,7 +573,7 @@ export class TaskService {
         },
       });
       let lastSave = Date.now();
-      for await (const delta of result.textStream) {
+      for await (const delta of textOf(result.stream)) {
         content += delta;
         if (Date.now() - lastSave >= SAVE_EVERY_MS) {
           lastSave = Date.now();
@@ -569,6 +581,7 @@ export class TaskService {
           this.emitTask(id);
         }
       }
+      ({ content, error: streamError } = endOfTurn(turn, content, streamError, signal.aborted));
     } catch (err) {
       if (!signal.aborted) streamError = streamError ?? err;
     }

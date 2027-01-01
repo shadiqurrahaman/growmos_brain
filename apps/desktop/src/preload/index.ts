@@ -1,13 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { ChatEvent, EmbeddingStatus, GrowmosApi, InterviewStatus, PluginInfo, TasksEvent, UpdateStatus } from "@growmos/shared";
+import type { ChatEvent, EmbeddingStatus, GrowmosApi, InterviewStatus, PluginInfo, TasksEvent, UpdateStatus, WaitingCount } from "@growmos/shared";
+import { call, listen } from "./call";
+import { pluginApi } from "./plugins";
 
 /** The only door from the screens to the engine. The screens get no Node.js access. */
-async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
-  const res = (await ipcRenderer.invoke(channel, ...args)) as { ok: true; value: T } | { ok: false; error: string };
-  if (!res.ok) throw new Error(res.error);
-  return res.value;
-}
-
 const api: GrowmosApi = {
   app: {
     info: () => call("app:info"),
@@ -24,6 +20,10 @@ const api: GrowmosApi = {
     history: (id) => call("kb:history", id),
     restore: (id, version) => call("kb:restore", id, version),
     search: (query, limit) => call("kb:search", query, limit),
+    help: (input) => call("kb:help", input),
+    addProposals: (input) => call("kb:addProposals", input),
+    readFiles: (files, tableId) => call("kb:readFiles", files, tableId),
+    openFile: (entryId) => call("kb:openFile", entryId),
   },
   agents: {
     list: (opts) => call("agents:list", opts),
@@ -74,6 +74,7 @@ const api: GrowmosApi = {
     assign: (id, agentId) => call("tasks:assign", id, agentId),
     createSuggestedAgent: (id) => call("tasks:createSuggestedAgent", id),
     waitingCount: () => call("tasks:waitingCount"),
+    onWaiting: (listener) => listen<WaitingCount>("tasks:waiting", listener),
     onEvent: (listener) => {
       const handler = (_e: unknown, event: TasksEvent) => listener(event);
       ipcRenderer.on("tasks:event", handler);
@@ -116,11 +117,24 @@ const api: GrowmosApi = {
     disable: (id) => call("plugins:disable", id),
     answer: (id, questionId, text, baseVersion) => call("plugins:answer", id, questionId, text, baseVersion),
     skip: (id, questionId) => call("plugins:skip", id, questionId),
+    setKnowledge: (id, names) => call("plugins:setKnowledge", id, names),
     onChanged: (listener) => {
       const handler = (_e: unknown, plugins: PluginInfo[]) => listener(plugins);
       ipcRenderer.on("plugins:changed", handler);
       return () => ipcRenderer.removeListener("plugins:changed", handler);
     },
+  },
+  ...pluginApi,
+  actions: {
+    list: (filter) => call("actions:list", filter),
+    get: (id) => call("actions:get", id),
+    approve: (id, edits) => call("actions:approve", id, edits),
+    reject: (id) => call("actions:reject", id),
+    onChanged: (listener) => listen("actions:changed", () => listener()),
+  },
+  agentTools: {
+    list: (agentId) => call("agentTools:list", agentId),
+    set: (agentId, name, enabled) => call("agentTools:set", agentId, name, enabled),
   },
   updates: {
     status: () => call("updates:status"),

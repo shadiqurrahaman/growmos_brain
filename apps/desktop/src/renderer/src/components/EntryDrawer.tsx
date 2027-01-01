@@ -6,9 +6,11 @@ import {
   DrawerHeaderTitle,
   Field,
   Input,
+  Link,
   makeStyles,
   OverlayDrawer,
   Select,
+  Spinner,
   Tab,
   TabList,
   Text,
@@ -17,9 +19,11 @@ import {
 } from "@fluentui/react-components";
 import { ArrowUndo16Regular, Delete20Regular, Dismiss24Regular } from "@fluentui/react-icons";
 import type { KbEntry, KbEntryVersion, KbTable } from "@growmos/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { timeAgo } from "../time";
+import { putDocuments } from "./KnowledgeDialog";
 import { errorText, useNotify } from "./notify";
+import { readDocuments, UploadFiles } from "./upload";
 
 const useStyles = makeStyles({
   form: { display: "flex", flexDirection: "column", gap: "16px", paddingTop: "12px" },
@@ -51,6 +55,7 @@ export function EntryDrawer({
   toasterId,
   onClose,
   onChanged,
+  onUploaded,
 }: {
   open: boolean;
   entry: KbEntry | null;
@@ -59,6 +64,8 @@ export function EntryDrawer({
   toasterId: string;
   onClose: () => void;
   onChanged: () => void;
+  /** Documents were read for this knowledge base: its window takes over. */
+  onUploaded: (tableId: string) => void;
 }) {
   const s = useStyles();
   const notify = useNotify(toasterId);
@@ -69,8 +76,13 @@ export function EntryDrawer({
   const [base, setBase] = useState<KbEntry | null>(null);
   const [history, setHistory] = useState<KbEntryVersion[]>([]);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
+  // Closing the panel gives up on what is being read.
+  const upload = useRef(0);
 
   useEffect(() => {
+    upload.current++;
+    setReading(false);
     if (!open) return;
     setTab("edit");
     setBase(entry);
@@ -103,6 +115,30 @@ export function EntryDrawer({
       notify(errorText(err), "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function read(files: File[]) {
+    const mine = ++upload.current;
+    setReading(true);
+    try {
+      const results = await readDocuments(files, table);
+      if (mine !== upload.current) return;
+      putDocuments(table, results, { title, content });
+      onUploaded(table);
+    } catch (err) {
+      if (mine === upload.current) notify(errorText(err), "error");
+    } finally {
+      if (mine === upload.current) setReading(false);
+    }
+  }
+
+  async function openDocument() {
+    if (!base) return;
+    try {
+      await window.growmos.kb.openFile(base.id);
+    } catch (err) {
+      notify(errorText(err), "error");
     }
   }
 
@@ -160,6 +196,7 @@ export function EntryDrawer({
               void save();
             }}
           >
+            {!base && (reading ? <Spinner size="tiny" label="Reading..." /> : <UploadFiles area onFiles={(files) => void read(files)} />)}
             <Field label="Table">
               <Select value={table} onChange={(_, d) => setTable(d.value)}>
                 {tables.map((t) => (
@@ -175,6 +212,11 @@ export function EntryDrawer({
             <Field label="Content" required>
               <Textarea value={content} onChange={(_, d) => setContent(d.value)} rows={14} resize="vertical" />
             </Field>
+            {base?.file && (
+              <Link as="button" type="button" style={{ alignSelf: "flex-start", overflowWrap: "anywhere" }} onClick={() => void openDocument()}>
+                {base.file}
+              </Link>
+            )}
             {base && (
               <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
                 Version {base.version} · {timeAgo(base.updatedAt)}
@@ -208,7 +250,7 @@ export function EntryDrawer({
 
       {tab === "edit" && (
         <DrawerFooter style={{ justifyContent: "space-between" }}>
-          <Button appearance="primary" type="submit" form="entry-form" disabled={busy || !dirty || !title.trim() || !content.trim()}>
+          <Button appearance="primary" type="submit" form="entry-form" disabled={busy || reading || !dirty || !title.trim() || !content.trim()}>
             {base ? "Save" : "Add entry"}
           </Button>
           {base && (

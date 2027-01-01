@@ -21,6 +21,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 import { ChatTab } from "../components/ChatTab";
 import { HistoryTab } from "../components/HistoryTab";
 import { errorText, useNotify } from "../components/notify";
+import { AgentTools } from "../components/AgentTools";
 import { RoleCardTab } from "../components/RoleCardTab";
 import { StopAgentDialog } from "../components/StopAgentDialog";
 
@@ -118,7 +119,7 @@ export function AgentPage({
       <div className={s.page}>
         <Text weight="semibold">Agent not found</Text>
         <Button className={s.back} icon={<ChevronLeft20Regular />} onClick={back}>
-          Agents
+          My agents
         </Button>
       </div>
     );
@@ -128,7 +129,7 @@ export function AgentPage({
   return (
     <div className={s.page}>
       <Button className={s.back} appearance="subtle" size="small" icon={<ChevronLeft20Regular />} onClick={back}>
-        Agents
+        My agents
       </Button>
       <div className={s.head}>
         <AgentAvatar name={agent.name} size={44} />
@@ -178,7 +179,12 @@ export function AgentPage({
       {tab === "chat" && (
         <ChatTab agent={agent} toasterId={toasterId} openTable={(t) => go("knowledge", t)} onAgentChanged={changed} />
       )}
-      {tab === "card" && <RoleCardTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
+      {tab === "card" && (
+        <div>
+          <RoleCardTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />
+          <AgentTools agentId={agent.id} toasterId={toasterId} />
+        </div>
+      )}
       {tab === "history" && <HistoryTab agent={agent} toasterId={toasterId} onAgentChanged={changed} />}
       </ErrorBoundary>
 
