@@ -25,6 +25,22 @@ jobs:
           node-version: 24
           cache: npm
 
+      # Without these, "Continue with Gmail" would be greyed out for every user. Stop instead of releasing that.
+      - name: Check Google sign-in settings
+        shell: bash
+        run: |
+          missing=0
+          for name in MAIN_VITE_GOOGLE_CLIENT_ID MAIN_VITE_GOOGLE_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret ${name#MAIN_VITE_} is missing (Settings > Secrets and variables > Actions)."
+              missing=1
+            fi
+          done
+          exit $missing
+        env:
+          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
       - name: Install
         run: npm ci
 
@@ -40,6 +56,9 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          MAIN_VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          MAIN_VITE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
 
       # Create the release first, as a DRAFT on this exact commit. electron-builder uploads several files
       # in parallel and each would otherwise try to create the release (race -> 422, files missing).
