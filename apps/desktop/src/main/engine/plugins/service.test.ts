@@ -17,6 +17,7 @@ import { TaskService } from "../tasks";
 import { getTemplate, TEMPLATES } from "../templates";
 import { PLUGINS } from "./catalog";
 import { PluginService, setupBlock } from "./service";
+import type { PluginManifest } from "./types";
 
 const fakeCrypto: SecretCrypto = {
   isEncryptionAvailable: async () => true,
@@ -118,6 +119,24 @@ function approvedTasks(agentId: string, n: number) {
   return tasks.approvePlan(tasks.createPlan({ chatId: master.info().chatId, messageId: "m", raw }).id).tasks.map((t) => t.id);
 }
 
+/** No plugin of the catalog asks setup questions now, so these tests give two of them some. */
+const QUESTIONS: Record<string, PluginManifest["setup"]> = {
+  "content-writer": [
+    { id: "channels", text: "Where do you post?", hint: "LinkedIn, Facebook, blog", entryTitle: "Where I post" },
+    { id: "topics", text: "Which topics do you want to cover?", hint: "3 to 5 topics", entryTitle: "My topics" },
+  ],
+  outreach: [
+    { id: "audience", text: "Who do you want to reach?", hint: "Role, industry, country", entryTitle: "Who I want to reach" },
+    { id: "goal", text: "What should they do next?", hint: "Reply, book a call", entryTitle: "What they should do next" },
+    { id: "signoff", text: "How do you sign off?", hint: "Your name and title", entryTitle: "My sign-off" },
+  ],
+};
+function withQuestions() {
+  const asked = () => PLUGINS.filter((p) => QUESTIONS[p.id]);
+  beforeEach(() => asked().forEach((p) => (p.setup = QUESTIONS[p.id])));
+  afterEach(() => asked().forEach((p) => (p.setup = [])));
+}
+
 describe("catalog", () => {
   it("has the three templates as ready plugins and WhatsApp as coming soon", () => {
     expect(plugins.list().map((p) => [p.id, p.state])).toEqual([
@@ -129,14 +148,15 @@ describe("catalog", () => {
     expect(agents.templates().map((t) => t.id)).toEqual(["content-writer", "video-script", "outreach"]);
     for (const t of TEMPLATES) expect(PLUGINS.find((p) => p.id === t.id)!.agents[0].card).toBe(t.card);
     expect(info("whatsapp")).toMatchObject({ agents: [], setup: [], connections: [{ id: "whatsapp", name: "WhatsApp" }] });
-    expect(info("outreach").setup.map((q) => q.text)).toEqual(["Who do you want to reach?", "What should they do next?", "How do you sign off?"]);
+    // Setup asks nothing: the owner picks knowledge bases instead.
+    for (const p of plugins.list()) expect(p.setup, p.id).toEqual([]);
   });
 });
 
 describe("enable and disable", () => {
   it("creates and links the agent once, and a second enable creates nothing", () => {
     const first = plugins.enable("content-writer");
-    expect(first).toMatchObject({ state: "enabled", setupPending: 2, openTasks: 0, agents: [{ key: "main", name: "Content writer", status: "active" }] });
+    expect(first).toMatchObject({ state: "enabled", setupPending: 0, openTasks: 0, agents: [{ key: "main", name: "Content writer", status: "active" }] });
     const again = plugins.enable("content-writer");
     expect(again.agents).toEqual(first.agents);
     expect(agents.list()).toHaveLength(1);
@@ -187,8 +207,8 @@ describe("enable and disable", () => {
 
   it("disable cancels open tasks, stops the chat answer, archives and keeps everything; enable brings the same agent back", async () => {
     plugins.enable("content-writer");
-    plugins.answer("content-writer", "channels", "LinkedIn");
     const agent = agentOf("content-writer");
+    const note = kb.saveEntry({ tableId: kb.tableIdsByName([agent.slug])[0], title: "Where I post", content: "LinkedIn" });
     agents.update({ id: agent.id, baseVersion: 1, card: { instructions: "My own words." } });
     await say(agent.defaultChatId, "Hello");
 
@@ -214,7 +234,7 @@ describe("enable and disable", () => {
     expect(() => tasks.retry(waiting)).toThrow("This agent is turned off. Turn it on or restore it, then try the task again.");
     expect(tasks.get(waiting)).toEqual(before);
     expect(chats.messages(agent.defaultChatId).map((m) => m.status)).toEqual(["ok", "ok", "ok", "stopped"]);
-    expect(info("content-writer").setup[0].answer).toBe("LinkedIn");
+    expect(kb.getEntry(note.id)).toMatchObject({ content: "LinkedIn", version: 1 });
 
     hold = null;
     const on = plugins.enable("content-writer");
@@ -325,6 +345,8 @@ describe("existing agents", () => {
 });
 
 describe("setup answers", () => {
+  withQuestions();
+
   it("are knowledge entries in the agent's table, with new versions, and pending again when deleted", () => {
     expect(() => plugins.answer("content-writer", "channels", "x")).toThrow("Turn on this plugin first.");
     plugins.enable("content-writer");
@@ -393,6 +415,8 @@ describe("setup block budget", () => {
 });
 
 describe("setup answers and search", () => {
+  withQuestions();
+
   it("a setup answer that matches best does not push other knowledge out, in chat and task runs", async () => {
     const at = (sim: number) => new Float32Array([sim, Math.sqrt(1 - sim * sim)]);
     plugins.enable("outreach");
@@ -429,8 +453,8 @@ describe("the master agent", () => {
     const section = /## Plugins\n([\s\S]*?)\n\n/.exec(prompts[0])![1];
     expect(section).not.toContain("Reels wizard");
     expect(prompts[0]).toContain("Content writer (plugin id: content-writer, state: available)");
-    expect(prompts[0]).toContain(`Video script (plugin id: video-script, state: enabled, agent id: ${video})`);
-    expect(prompts[0]).toContain("Outreach (plugin id: outreach, state: disabled)");
+    expect(prompts[0]).toContain(`Video script (plugin id: video-script, state: enabled, agent id: ${video}, uses knowledge: video_script, profile, tones, offers)`);
+    expect(prompts[0]).toContain("Outreach (plugin id: outreach, state: disabled, uses knowledge: outreach, profile, tones, offers)");
     expect(prompts[0]).toContain("WhatsApp (plugin id: whatsapp, state: coming_soon)");
   });
 
@@ -523,8 +547,16 @@ describe("migration 6", () => {
     before.update({ id: mine.id, baseVersion: 1, card: { instructions: "My own words." } });
     before.update({ id: mine.id, baseVersion: 2, name: "My best writer" });
     before.setStatus(before.create({ name: "Gone", template: "outreach" }).id, "archived");
-    const entry = store.saveEntry({ tableId: store.tableIdsByName(["profile"])[0], title: "About", content: "One" });
-    store.saveEntry({ id: entry.id, tableId: entry.tableId, title: entry.title, content: "Two" });
+    // Plain SQL: today's store writes columns that schema 5 doesn't have.
+    const entry = { id: "e1" };
+    old.prepare(
+      `INSERT INTO kb_entries (id, table_id, title, content, version, updated_by, updated_at, created_at, local_rev)
+       VALUES (?, ?, 'About', 'Two', 2, 'owner', 't', 't', 2)`,
+    ).run(entry.id, store.tableIdsByName(["profile"])[0]);
+    old.prepare(
+      `INSERT INTO kb_entry_history (entry_id, version, title, content, changed_by, created_at) VALUES
+       (?, 1, 'About', 'One', 'owner', 't'), (?, 2, 'About', 'Two', 'owner', 't')`,
+    ).run(entry.id, entry.id);
     old.prepare(
       `INSERT INTO messages (id, chat_id, agent_id, role, content, status, created_at, seq) VALUES
        ('m1', ?, ?, 'user', 'hi', 'ok', 't', 1), ('m2', ?, ?, 'assistant', 'hello', 'ok', 't', 2)`,
@@ -541,6 +573,8 @@ describe("migration 6", () => {
     const now = rows();
     expect(now.messages.map((m) => m.plugin_offer)).toEqual([null, null]);
     now.messages.forEach((m) => delete m.plugin_offer);
+    expect(now.kb_entries.map((e) => e.file_path)).toEqual([null]);
+    now.kb_entries.forEach((e) => delete e.file_path);
     expect(now).toEqual(saved);
     expect(info("content-writer")).toMatchObject({ state: "enabled", agents: [{ id: mine.id, name: "My best writer" }] });
     expect(info("outreach").state).toBe("available");
