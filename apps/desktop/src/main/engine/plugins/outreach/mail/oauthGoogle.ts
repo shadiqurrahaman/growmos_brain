@@ -14,6 +14,10 @@ const CALENDAR_SCOPES = [
 ];
 const CANCELLED = "Google sign-in was cancelled.";
 
+/** What the browser shows at the end. Fixed texts only: nothing from the request goes in. */
+const page = (title: string, text: string) =>
+  `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="margin:0;height:100vh;display:grid;place-content:center;text-align:center;font-family:'Segoe UI',sans-serif;background:#faf9f8;color:#242424"><h1 style="margin:0 0 8px;font-size:28px">${title}</h1><p style="margin:0;color:#616161">${text}</p></body>`;
+
 /** A "Desktop app" client from Google Cloud. Google treats its secret as not secret, but requires it. */
 export type GoogleClient = { clientId: string; clientSecret: string };
 
@@ -37,7 +41,10 @@ export class GoogleSignIn {
     return this.deps.client()!;
   }
 
-  async signIn(options: { calendar?: boolean; loginHint?: string; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<TokenSet> {
+  /** `onUrl` gets the address of Google's page, so it can also be opened in another browser on this PC. */
+  async signIn(
+    options: { calendar?: boolean; loginHint?: string; onUrl?: (url: string) => void; signal?: AbortSignal; timeoutMs?: number } = {},
+  ): Promise<TokenSet> {
     const client = this.requireClient();
     if (options.signal?.aborted) throw new UserError(CANCELLED);
     const scopes = [...MAIL_SCOPES, ...(options.calendar ? CALENDAR_SCOPES : [])];
@@ -60,15 +67,16 @@ export class GoogleSignIn {
         code_challenge: createHash("sha256").update(verifier).digest("base64url"),
         code_challenge_method: "S256",
         access_type: "offline",
-        prompt: "consent",
-        // Google's page starts on this account (Reconnect).
-        ...(options.loginHint ? { login_hint: options.loginHint } : {}),
+        // Google's page starts on this account (Reconnect); otherwise the owner picks one.
+        ...(options.loginHint ? { prompt: "consent", login_hint: options.loginHint } : { prompt: "select_account consent" }),
       })}`;
 
       const answer = this.waitForCode(server, state, options);
       answer.catch(() => {});
+      options.onUrl?.(url);
       await Promise.resolve(this.deps.openBrowser(url)).catch(() => {
-        throw new UserError("Couldn't open the browser.");
+        // With the address on screen the owner can still open it.
+        if (!options.onUrl) throw new UserError("Couldn't open the browser.");
       });
       const code = await answer;
 
@@ -114,17 +122,17 @@ export class GoogleSignIn {
       const cancel = () => fail(CANCELLED);
       const timer = setTimeout(
         () => fail("Google sign-in took too long. Try again."),
-        options.timeoutMs ?? 5 * 60_000,
+        options.timeoutMs ?? 15 * 60_000,
       );
       options.signal?.addEventListener("abort", cancel);
       server.on("request", (request, response) => {
         const query = new URL(request.url ?? "/", "http://127.0.0.1").searchParams;
         const code = query.get("code");
         const ours = query.get("state") === state && (code || query.has("error"));
-        response.writeHead(ours ? 200 : 400, { "content-type": "text/plain; charset=utf-8", connection: "close" });
-        if (!ours) return void response.end("Not found.");
+        response.writeHead(ours ? 200 : 400, { "content-type": "text/html; charset=utf-8", connection: "close" });
+        if (!ours) return void response.end(page("Not found", ""));
         // Not waiting for the page to be delivered: a browser that drops the connection must not lose the code.
-        response.end(code ? "Signed in. You can close this window and go back to GrowMos." : CANCELLED);
+        response.end(code ? page("Signed in", "Go back to GrowMos. You can close this tab.") : page("Sign-in cancelled", "Go back to GrowMos to try again."));
         if (!code) return fail(CANCELLED);
         stop();
         resolve(code);

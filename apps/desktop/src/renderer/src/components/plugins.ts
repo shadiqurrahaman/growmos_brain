@@ -7,6 +7,7 @@ const OPEN_SETUP = "growmos:open-plugin-setup";
 const OPEN_AGENT = "growmos:open-agent";
 const OPEN_PLUGIN = "growmos:open-plugin";
 const OPEN_SETTINGS = "growmos:open-settings";
+const OPEN_APPROVALS = "growmos:open-approvals";
 
 const emit = (name: string, detail: unknown) => window.dispatchEvent(new CustomEvent(name, { detail }));
 function listen<T>(name: string, fn: (detail: T) => void): () => void {
@@ -31,6 +32,9 @@ export const onOpenPlugin = (fn: (place: PluginPlace) => void) => listen(OPEN_PL
 /** Goes to the general Settings (AI keys). */
 export const openGeneralSettings = () => emit(OPEN_SETTINGS, null);
 export const onOpenGeneralSettings = (fn: () => void) => listen<null>(OPEN_SETTINGS, fn);
+/** Goes to Approvals. */
+export const openApprovals = () => emit(OPEN_APPROVALS, null);
+export const onOpenApprovals = (fn: () => void) => listen<null>(OPEN_APPROVALS, fn);
 
 /**
  * For `onClickCapture` where a click replaces what is under the pointer (a button swapped in place, a dialog

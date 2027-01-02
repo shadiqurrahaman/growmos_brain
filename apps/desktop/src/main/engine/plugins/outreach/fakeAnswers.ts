@@ -7,6 +7,9 @@ export const TASK_CLASSIFY = "[task: classify-reply]";
 export const TASK_EMAIL = "[task: write-email]";
 /** The chat beside a new email. */
 export const TASK_COMPOSE = "[task: compose-email]";
+/** What a template needs for one lead, and drafting a template. */
+export const TASK_FILL = "[task: fill-template]";
+export const TASK_DRAFT_TEMPLATE = "[task: draft-template]";
 /** Lead finder: the web search, turning it into a list, and picking a contact from a company's pages. */
 export const TASK_SEARCH = "[task: search-companies]";
 export const TASK_COMPANIES = "[task: list-companies]";
@@ -17,6 +20,8 @@ addFakeAnswers({
     if (system.includes(TASK_COMPANIES)) return { out: fakeCompanies(lastUser) };
     if (system.includes(TASK_CONTACT)) return { out: fakeContact(lastUser) };
     if (system.includes(TASK_CLASSIFY)) return { out: fakeClassification(lastUser) };
+    if (system.includes(TASK_FILL)) return { out: fakeFilling(lastUser) };
+    if (system.includes(TASK_DRAFT_TEMPLATE)) return { out: fakeTemplate(lastUser) };
     if (system.includes(TASK_COMPOSE)) return { out: fakeCompose(system, lastUser) };
     if (system.includes(TASK_EMAIL)) return { out: fakeEmail(system, lastUser) };
     return undefined;
@@ -91,6 +96,20 @@ function fakeCompose(system: string, prompt: string) {
   const sender = /^Sender name: (.+)$/m.exec(system)?.[1] ?? "";
   const name = /^Name: (.+)$/m.exec(prompt)?.[1] ?? "";
   const subject = /<current-email>\nSubject: (.+)$/m.exec(prompt)?.[1] ?? "A quick question";
+  const template = /<template>\nSubject: (.*)\n\n([\s\S]*?)\n<\/template>/.exec(prompt);
+  if (template) {
+    const missing = [...template[0].matchAll(/\[([^[\]\n]+)\]/g)].map((m) => m[1]);
+    // Picking it asks for the gaps; whatever the owner writes next goes into them.
+    if (asked.startsWith("Write it with ") && missing.length) return { reply: `Please tell me: ${missing.join(", ")}.`, subject: null, body: null };
+    const fill = (s: string) =>
+      s
+        .replaceAll("{name}", name === "unknown" ? "there" : name)
+        .replaceAll("{company}", "your company")
+        .replaceAll("{personal line}", "I saw your work.")
+        .replaceAll("{my name}", sender)
+        .replace(/\[[^[\]\n]+\]/g, asked);
+    return { reply: "Done, have a look.", subject: fill(template[1]), body: fill(template[2]) };
+  }
   const body = [
     name && name !== "unknown" ? `Hi ${name.replace(/[[\]{}<>]/g, "")},` : "Hello,",
     `This is a fake email about: ${asked.replace(/[[\]{}<>]/g, "").slice(0, 120)}`,
@@ -100,6 +119,26 @@ function fakeCompose(system: string, prompt: string) {
     .filter(Boolean)
     .join("\n\n");
   return { reply: "Done, have a look.", subject, body };
+}
+
+/** The personal line repeats what is known; a line with something missing just leaves it out. */
+function fakeFilling(prompt: string) {
+  const email = /<email>\n([\s\S]*?)\n<\/email>/.exec(prompt)?.[1] ?? "";
+  const about = /^What the owner noted: (.*)$/m.exec(prompt)?.[1]?.replace(/[[\]{}<>]/g, "").trim().slice(0, 80) ?? "";
+  const lines = /<lines>\n([\s\S]*?)\n<\/lines>/.exec(prompt)?.[1]?.split("\n") ?? [];
+  return {
+    personal_line: email.includes("{personal line}") && about ? `I read this about you: ${about}.` : "",
+    lines: lines.map((l) => l.replace(/^\d+\. /, "").replace(/\s*\(missing [a-z ]+\)/g, "")),
+  };
+}
+
+function fakeTemplate(prompt: string) {
+  const wish = /<wish>\n([\s\S]*?)\n<\/wish>/.exec(prompt)?.[1]?.replace(/[[\]{}<>]/g, "").slice(0, 120) ?? "";
+  return {
+    name: "Fake template",
+    subject: "A question for {company}",
+    body: `Hi {name},\n\n{personal line}\n\nThis is a fake template about: ${wish}\n\nIt costs [your price]. Would a short call help?\n\n{my name}`,
+  };
 }
 
 function fakeEmail(system: string, prompt: string) {

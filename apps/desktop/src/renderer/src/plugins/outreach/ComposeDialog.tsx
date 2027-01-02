@@ -119,7 +119,8 @@ export function ComposeDialog({ toasterId, onClose }: { toasterId: string; onClo
     try {
       const notes = form.lines
         .filter((l) => l.from === "you")
-        .map((l) => l.text)
+        .map((l) => l.note ?? l.text)
+        .filter(Boolean)
         .join("\n")
         .slice(0, 4000);
       await window.growmos.outreach.compose({

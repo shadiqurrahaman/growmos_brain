@@ -559,6 +559,18 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE kb_entries ADD COLUMN file_path TEXT;
   `,
+  // 10: Outreach email templates. `write_template` is the text a lead's first email was asked with, as it was then.
+  `
+  CREATE TABLE email_templates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  ALTER TABLE leads ADD COLUMN write_template TEXT;
+  `,
 ];
 
 export function migrate(db: Db) {

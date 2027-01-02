@@ -37,6 +37,11 @@ export class GmailProvider implements MailProvider {
     return this.friendly(async () => (await this.api.json<{ emailAddress: string }>(`${BASE}/profile`)).emailAddress);
   }
 
+  async ownName(): Promise<string> {
+    const { sendAs } = await this.api.json<{ sendAs?: { displayName?: string; isPrimary?: boolean }[] }>(`${BASE}/settings/sendAs`);
+    return sendAs?.find((s) => s.isPrimary)?.displayName ?? "";
+  }
+
   private metadata(id: string): Promise<Metadata> {
     return this.api.json<Metadata>(`${BASE}/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Message-ID`);
   }

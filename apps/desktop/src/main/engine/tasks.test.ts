@@ -273,7 +273,7 @@ describe("runner", () => {
     expect(d.results[0].model).toBe("fake/echo");
     expect(d.events.map((e) => e.kind)).toEqual(["planned", "approved", "started", "ready"]);
     expect(events.some((e) => e.type === "task" && e.task.status === "review" && e.waiting === 1)).toBe(true);
-    expect(tasks.waitingCount()).toEqual({ plans: 0, reviews: 1, suggestions: 0, drafts: 0, actions: 0, meetings: 0, total: 1 });
+    expect(tasks.waitingCount()).toEqual({ plans: 0, reviews: 1, suggestions: 0, actions: 0, plugins: {}, total: 1 });
 
     expect(tasks.accept(d.id).status).toBe("done");
     expect(() => tasks.accept(d.id)).toThrow(/isn't waiting for your review/);
@@ -508,13 +508,13 @@ describe("master record, prompt and chat", () => {
   it("counts pending plans, reviews and pending suggestions", async () => {
     const a = writer();
     const p = plan([t("One", a.id)]);
-    expect(tasks.waitingCount()).toEqual({ plans: 1, reviews: 0, suggestions: 0, drafts: 0, actions: 0, meetings: 0, total: 1 });
+    expect(tasks.waitingCount()).toEqual({ plans: 1, reviews: 0, suggestions: 0, actions: 0, plugins: {}, total: 1 });
     tasks.approvePlan(p.id);
     await tasks.whenIdle();
     db.prepare(
       "INSERT INTO suggestions (id, agent_id, message_id, feedback, reason, base_version, proposed_card, status, created_at) VALUES ('s1', ?, 'm', 'f', 'r', 1, '{}', 'pending', 'x')",
     ).run(a.id);
-    expect(tasks.waitingCount()).toEqual({ plans: 0, reviews: 1, suggestions: 1, drafts: 0, actions: 0, meetings: 0, total: 2 });
+    expect(tasks.waitingCount()).toEqual({ plans: 0, reviews: 1, suggestions: 1, actions: 0, plugins: {}, total: 2 });
   });
 });
 

@@ -62,6 +62,8 @@ export class SendError extends Error {
 export interface MailProvider {
   /** Logs in (reading and sending) and returns the mailbox address. Throws a UserError on failure. */
   test(): Promise<string>;
+  /** The name this mailbox sends with, when the provider tells ("" = none set). */
+  ownName?(): Promise<string>;
   /** Sends one email, once. Never repeats by itself. Throws SendError. */
   send(email: OutgoingEmail): Promise<SentEmail>;
   /** Emails received in the last `days` days. May leave out ones it has already returned. */

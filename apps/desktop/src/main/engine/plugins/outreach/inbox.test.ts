@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EmailDraft, MailSignInCode } from "@growmos/shared";
+import { fillTemplate, type EmailDraft, type MailSignInCode, type TemplateUse } from "@growmos/shared";
 import { AgentStore } from "../../agents";
 import { AiService } from "../../ai";
 import { ChatService } from "../../chat";
@@ -145,8 +145,14 @@ async function ready() {
   enable();
   return connect();
 }
-const addLead = (email = "ann@example.test", extra: Record<string, unknown> = {}) =>
+const newLead = (email = "ann@example.test", extra: Record<string, unknown> = {}) =>
   outreach.leads.add({ email, name: "Ann", description: "Runs a bakery", createdBy: "you", ...extra });
+/** A lead the owner asked a first email for ("Write email"). */
+const addLead = (email?: string, extra?: Record<string, unknown>) => {
+  const l = newLead(email, extra);
+  db.prepare("UPDATE leads SET write_asked = 1 WHERE id = ?").run(l.id);
+  return l;
+};
 const lead = (id: string) => outreach.leads.get(id)!;
 const draftsOf = (leadId: string, status?: EmailDraft["status"]) => outreach.drafts.list({ leadId, status });
 const openDraft = (leadId: string) => outreach.drafts.list({ leadId, status: ["pending", "approved", "failed", "sending", "unknown"] })[0];
@@ -533,28 +539,46 @@ describe("what a reply means", () => {
 });
 
 describe("the writer", () => {
-  it("writes first emails only within 24 hours of the send time", async () => {
-    await ready();
-    const soon = addLead("soon@example.test", { sendAt: "2026-01-16 11:00" });
-    const far = addLead("far@example.test", { sendAt: "2026-01-16 13:00" });
+  it("never writes a first email by itself: not for a new lead, a connected mailbox, a restart or a resumed lead", async () => {
+    enable();
+    const early = newLead("early@example.test");
+    await connect();
     await write();
-    expect(openDraft(soon.id)).toMatchObject({ kind: "first", status: "pending", sendAt: new Date(2026, 0, 16, 11).toISOString() });
-    expect(openDraft(far.id)).toBeUndefined();
-    later(2 * HOUR);
+    const late = newLead("late@example.test");
+    outreach.leads.stop([late.id]);
+    outreach.leads.resume([late.id]);
+    await outreach.accounts.test(outreach.accounts.list()[0].id);
+    await connect("two@acme.test");
+    later(2 * DAY);
+    await read();
     await write();
-    expect(openDraft(far.id).kind).toBe("first");
+    build();
+    await write();
+    expect(calls).toEqual([]);
+    expect([...draftsOf(early.id), ...draftsOf(late.id)]).toEqual([]);
+    expect(lead(early.id)).toMatchObject({ status: "scheduled", writing: null });
   });
 
-  it("writes no more while 30 first emails wait for approval", async () => {
-    await ready();
-    for (let i = 0; i < 35; i++) addLead(`l${i}@example.test`);
+  it("writes first emails for the leads the owner picked, each once, whatever their send time", async () => {
+    enable();
+    const a = newLead("a@example.test", { sendAt: "2026-02-20 11:00" });
+    const other = newLead("other@example.test");
+    expect(() => outreach.writer.writeFirst([a.id])).toThrow("Connect a mail account first.");
+    expect(() => outreach.writer.writeAgain(a.id)).toThrow("Connect a mail account first.");
+    await connect();
+    const gone = newLead("gone@example.test");
+    outreach.leads.stop([gone.id]);
+    expect(outreach.writer.writeFirst([a.id, a.id, gone.id, "no-such-lead"])).toBe(1);
+    expect(lead(a.id).writing).toBe("waiting");
+    // Asked twice before it is written: still one email.
+    expect(outreach.writer.writeFirst([a.id])).toBe(0);
     await write();
-    expect(outreach.numbers().waitingDrafts).toBe(30);
-    expect(calls).toHaveLength(30);
-    const first = outreach.drafts.list({ status: "pending" })[0];
-    approve(first);
+    expect(openDraft(a.id)).toMatchObject({ kind: "first", status: "pending", sendAt: new Date(2026, 1, 20, 11).toISOString() });
+    expect(lead(a.id).writing).toBeNull();
+    expect(outreach.writer.writeFirst([a.id])).toBe(0);
     await write();
-    expect(calls).toHaveLength(31);
+    expect(calls).toHaveLength(1);
+    expect([...draftsOf(other.id), ...draftsOf(gone.id)]).toEqual([]);
   });
 
   it("uses the role card, the owner summary, the setup answers and the knowledge, and says which", async () => {
@@ -564,13 +588,11 @@ describe("the writer", () => {
     await write();
     expect(openDraft(l.id)).toMatchObject({ sources: [], warning: "Written without anything from your knowledge: check the facts." });
     kb.saveEntry({ tableId: kb.tableIdsByName(["offers"])[0], title: "Croissant offer", content: "bakery croissant deal", by: "you" });
-    plugins.answer("outreach", "signoff", "Sam, founder");
     calls = [];
     const m = addLead("b@example.test", { description: "bakery croissant" });
     await write();
     expect(openDraft(m.id)).toMatchObject({ sources: ["Croissant offer"], warning: null });
     expect(calls[0].system).toContain("Draft personal outreach messages");
-    expect(calls[0].system).toContain("Sam, founder");
     expect(calls[0].system).toContain("Sender name: Sam");
     // The owner's own sign-off wins over the mailbox's name.
     expect(calls[0].system).toContain("sign off exactly like that. Otherwise with the sender's name only: Sam");
@@ -657,7 +679,7 @@ describe("the writer", () => {
     await write();
     expect(calls).toHaveLength(1);
     expect(outreach.numbers().paused).toBe("Your AI key wasn't accepted. Check it in Settings.");
-    expect(ids.map((id) => [lead(id).writing, lead(id).writeError])).toEqual(ids.map(() => [null, null]));
+    expect(ids.map((id) => [lead(id).writing, lead(id).writeError])).toEqual(ids.map(() => ["waiting", null]));
     behave = null;
     outreach.writer.resume();
     await write();
@@ -698,7 +720,7 @@ describe("the writer", () => {
     later(2 * MINUTE);
     await write();
     expect(calls).toHaveLength(2);
-    expect(lead(l.id).writing).toBeNull();
+    expect(lead(l.id).writing).toBe("waiting");
     later(4 * MINUTE);
     await write();
     expect(calls).toHaveLength(3);
@@ -707,7 +729,8 @@ describe("the writer", () => {
     await write();
     expect(calls).toHaveLength(3);
     behave = null;
-    expect(outreach.writer.writeAgain(l.id).writing).toBeNull();
+    expect(outreach.writer.writeFirst([l.id])).toBe(1);
+    expect(lead(l.id)).toMatchObject({ writing: "waiting", writeError: null });
     await write();
     expect(openDraft(l.id).kind).toBe("first");
   });
@@ -1339,9 +1362,9 @@ const classifiesAs = (intent: string, extra: Record<string, unknown> = {}) => {
 };
 
 describe("failing AI calls are limited", () => {
-  it("pauses after three failures in a row, waits longer each time, and never writes past 30", async () => {
+  it("pauses after three failures in a row, waits longer each time, and gives up on each lead after three tries", async () => {
     await ready();
-    addMany(300);
+    addMany(20);
     behave = failWith(500);
     await write();
     expect(calls).toHaveLength(3);
@@ -1362,8 +1385,8 @@ describe("failing AI calls are limited", () => {
       later(HOUR);
       await write();
     }
-    // 30 leads, three tries each, and nothing after that.
-    expect(calls).toHaveLength(90);
+    // 20 leads, three tries each, and nothing after that.
+    expect(calls).toHaveLength(60);
   });
 
   it("tries each email once: the AI library does not repeat on its own", async () => {
@@ -1374,25 +1397,6 @@ describe("failing AI calls are limited", () => {
     };
     await write();
     expect(calls).toHaveLength(1);
-  });
-
-  it("counts those that fail together with those waiting for approval towards 30", async () => {
-    await ready();
-    addMany(40);
-    behave = (c) => (forLead(c, "p000@example.test") ? failWith(500)() : undefined);
-    await write();
-    expect(outreach.drafts.list({ status: "pending" })).toHaveLength(29);
-  });
-
-  it("says so when 30 that couldn't be written stop the rest", async () => {
-    await ready();
-    addMany(31);
-    db.prepare("UPDATE leads SET write_error = 'x' WHERE email < 'p029'").run();
-    expect(outreach.numbers().paused).toBeNull();
-    db.prepare("UPDATE leads SET write_error = 'x' WHERE email < 'p030'").run();
-    expect(outreach.numbers().paused).toBe("30 emails couldn't be written. Write them again or stop those leads.");
-    await write();
-    expect(calls).toHaveLength(0);
   });
 
   it("takes a 403 as that lead's failure, until a second lead gets it too", async () => {
@@ -1416,7 +1420,7 @@ describe("failing AI calls are limited", () => {
     // The first one already was refused since the last success, so the next is the second.
     expect(calls).toHaveLength(1);
     expect(outreach.numbers().paused).toBeTruthy();
-    expect([lead(d.id).writing, lead(e.id).writing]).toEqual([null, null]);
+    expect([lead(d.id).writing, lead(e.id).writing]).toEqual(["waiting", "waiting"]);
   });
 
   it("goes on at once when a mailbox is tested or connected with success", async () => {
@@ -1941,4 +1945,254 @@ it("reads a reply full of nested fence tags without stopping the app", async () 
   expect(Date.now() - started).toBeLessThan(5_000);
   expect(lead(l.id).status).toBe("replied");
   for (const c of [...aiCalls("classify-reply"), ...aiCalls("write-email")]) expect(c.user).not.toMatch(/<their(?!-mail>\n|\/)[^>]*-mail>-mail>/);
+});
+
+describe("email templates", () => {
+  const offer: TemplateUse = {
+    name: "Offer",
+    subject: "For {company}",
+    body: "Hi {name},\n\n{personal line}\n\nIt costs 49 euro  (until 31 May).\n\nBest,\n{my name}",
+  };
+  const fills = () => calls.filter((c) => c.system.includes("[task: fill-template]"));
+  const ask = (l: { id: string }, t: TemplateUse = offer) => outreach.writer.writeFirst([l.id], t);
+
+  it("keeps the owner's text word for word and adds only the personal line", async () => {
+    await ready();
+    const a = newLead("ann@example.test", { company: "North Bakery", description: "Opened a second shop" });
+    const b = newLead("bob@example.test", { name: "Bob", company: "Foo [Bar]", description: "Sells bikes" });
+    expect(outreach.writer.writeFirst([a.id, b.id], offer)).toBe(2);
+    expect(draftsOf(a.id)).toEqual([]);
+    await write();
+    expect(openDraft(a.id)).toMatchObject({
+      kind: "first",
+      status: "pending",
+      subject: "For North Bakery",
+      body: "Hi Ann,\n\nI read this about you: Opened a second shop.\n\nIt costs 49 euro  (until 31 May).\n\nBest,\nSam",
+      sources: ["Offer"],
+      warning: null,
+    });
+    expect(openDraft(b.id)).toMatchObject({ subject: "For Foo [Bar]" });
+    expect(openDraft(b.id).body).toContain("Hi Bob,\n\nI read this about you: Sells bikes.");
+    expect(fills()).toHaveLength(2);
+    expect(box.sent).toEqual([]);
+  });
+
+  it("needs no AI when nothing is left for it", async () => {
+    await ready();
+    const l = newLead("ann@example.test", { name: "" });
+    ask(l, { name: "Plain", subject: "Hello", body: "Hi {name},\n\nShort text.\n\n{my name}" });
+    await write();
+    expect(calls).toEqual([]);
+    expect(openDraft(l.id)).toMatchObject({ subject: "Hello", body: "Hi,\n\nShort text.\n\nSam" });
+  });
+
+  it("has a line worded again when the company isn't known, and only that line", async () => {
+    await ready();
+    const l = newLead("ann@example.test", { company: "" });
+    behave = () => ({ personal_line: "You run a bakery.", lines: ["A question for you", "How is it going there?"] });
+    ask(l, { ...offer, subject: "A question for {company}", body: "Hi {name},\n\n{personal line}\n\nHow is {company} doing?\nIt costs 49 euro." });
+    await write();
+    expect(fills()[0].user).toContain("1. A question for (missing company)\n2. How is (missing company) doing?");
+    expect(openDraft(l.id)).toMatchObject({
+      subject: "A question for you",
+      body: "Hi Ann,\n\nYou run a bakery.\n\nHow is it going there?\nIt costs 49 euro.",
+    });
+  });
+
+  it("asks again after an unusable answer, then gives up without a draft", async () => {
+    await ready();
+    const l = newLead();
+    behave = () => ({ personal_line: "I saw [their shop].", lines: [] });
+    ask(l, { ...offer, subject: "Hello" });
+    await write();
+    expect(fills()).toHaveLength(2);
+    expect(draftsOf(l.id)).toEqual([]);
+    expect(lead(l.id).writing).not.toBe("writing");
+  });
+
+  it("drops the personal line, with its empty line, when there is nothing to say", async () => {
+    await ready();
+    const l = newLead();
+    behave = () => ({ personal_line: "", lines: [] });
+    ask(l, { ...offer, subject: "Hello" });
+    await write();
+    expect(openDraft(l.id).body).toBe("Hi Ann,\n\nIt costs 49 euro  (until 31 May).\n\nBest,\nSam");
+  });
+
+  it("uses the text it was asked with, also when the template changes or the app restarts before it is written", async () => {
+    await ready();
+    const l = newLead("ann@example.test", { company: "North" });
+    const t = outreach.templates.save(offer);
+    ask(l, t);
+    outreach.templates.remove(t.id);
+    build();
+    await write();
+    expect(openDraft(l.id).subject).toBe("For North");
+    // Without a template, the AI writes all of it again.
+    outreach.drafts.skip(openDraft(l.id).id, openDraft(l.id).revision);
+    outreach.writer.writeFirst([l.id]);
+    await write();
+    expect(openDraft(l.id).body).toContain("This is a fake first email.");
+  });
+
+  it("starts with ready-made ones that can't be used before they are filled in, and never adds them twice", async () => {
+    await ready();
+    const all = outreach.templates.list();
+    expect(all.map((t) => t.name)).toEqual(["Introduction", "Special offer", "Meeting request", "Reconnect"]);
+    for (const t of all) {
+      expect(t.gaps.length).toBeGreaterThan(0);
+      expect(() => outreach.writer.writeFirst([newLead(`${t.id}@example.test`).id], t)).toThrow(`Fill in [${t.gaps[0]}] first.`);
+      outreach.templates.remove(t.id);
+    }
+    build();
+    expect(outreach.templates.list()).toEqual([]);
+  });
+
+  it("refuses fields that can't be filled in, a second personal line, and a name that is taken", () => {
+    const save = (x: Partial<TemplateUse> & { id?: string }) => () => outreach.templates.save({ ...offer, ...x });
+    expect(save({ body: "Hi {first name}" })).toThrow("{first name} can't be filled in");
+    expect(save({ subject: "{personal line}" })).toThrow("belongs in the text");
+    expect(save({ body: "{personal line} {Personal_Line}" })).toThrow("only once");
+    expect(save({ name: " " })).toThrow("needs a name");
+    const t = save({})();
+    expect(save({ name: "offer" })).toThrow("already a template called Offer");
+    expect(save({ id: t.id, body: "New {NAME}" })()).toMatchObject({ id: t.id, body: "New {NAME}", gaps: [] });
+    outreach.templates.remove(t.id);
+    expect(save({ id: t.id })).toThrow("was deleted");
+  });
+
+  it("drafts a template with the AI, checked and not stored", async () => {
+    await ready();
+    const before = outreach.templates.list().length;
+    const made = await outreach.writer.templateHelp({ wish: "spring offer" });
+    expect(made).toMatchObject({ name: "Fake template", subject: "A question for {company}" });
+    expect(made.body).toContain("spring offer");
+    behave = () => ({ name: "X", subject: "S", body: "Hi {first_name}" });
+    await expect(outreach.writer.templateHelp({ wish: "spring offer" })).rejects.toThrow("couldn't be written");
+    expect(outreach.templates.list()).toHaveLength(before);
+  });
+
+  it("never fills a field that came in with a name", () => {
+    const [line] = fillTemplate("Hi {name}, {company}", { name: "{company}", company: "North", myName: "" });
+    expect(line.parts.map((p) => p.text).join("")).toBe("Hi {company}, North");
+  });
+
+  it("beside a new email: the AI asks for what is missing, then writes it from the template", async () => {
+    await ready();
+    newLead("ann@example.test", { description: "Opened a second shop" });
+    const template = { name: "Offer", subject: "An offer", body: "Hi {name},\n\nIt costs [your price].\n\n{my name}" };
+    const first = { from: "you" as const, text: 'Write it with "Offer".' };
+    const asked = await outreach.writer.composeHelp({ to: "ann@example.test", template, messages: [first] });
+    expect(asked).toEqual({ reply: "Please tell me: your price.", email: null });
+    // A lead already: its name and notes are known.
+    expect(calls[0].user).toContain("Name: Ann\n");
+    expect(calls[0].user).toContain("What the owner noted: Opened a second shop");
+    expect(calls[0].user).toContain("<template>\nSubject: An offer");
+    expect(calls[0].system).toContain("The owner chose a <template>");
+    const done = await outreach.writer.composeHelp({ to: "ann@example.test", template, messages: [first, { from: "ai", text: asked.reply }, { from: "you", text: "49 euro" }] });
+    expect(done.email).toEqual({ subject: "An offer", body: "Hi Ann,\n\nIt costs 49 euro.\n\nSam" });
+    expect(rows("email_drafts")).toEqual([]);
+    // Without a template nothing of it is in the prompt.
+    await outreach.writer.composeHelp({ messages: [{ from: "you", text: "introduce my service" }] });
+    expect(calls.at(-1)!.system).not.toContain("<template>.");
+    expect(calls.at(-1)!.user).not.toContain("<template>");
+  });
+
+  it("beside a new email: never hands over a text with a gap left in it", async () => {
+    await ready();
+    behave = () => ({ reply: "Done", subject: "S", body: "It costs [your price]." });
+    const template = { name: "Offer", subject: "S", body: "It costs [your price]." };
+    await expect(outreach.writer.composeHelp({ template, messages: [{ from: "you", text: "go" }] })).rejects.toThrow("couldn't be written");
+    expect(calls[1].user).toContain("or ask the owner for what is missing");
+  });
+});
+
+describe("the dashboard", () => {
+  const dash = (range: "7" | "30" | "all" = "7") => outreach.dashboard.read(range);
+  /** A message on a day relative to today (the test's clock: 15 January 2026, noon). */
+  let n = 0;
+  const message = (leadId: string, days: number, direction: "in" | "out", kind: string, intent: string | null = null) => {
+    const at = new Date(clock.getFullYear(), clock.getMonth(), clock.getDate() - days, 9).toISOString();
+    db.prepare("INSERT INTO lead_messages (id, lead_id, direction, kind, intent, subject, body, created_at) VALUES (?, ?, ?, ?, ?, 'S', 'B', ?)").run(`m${++n}`, leadId, direction, kind, intent, at);
+  };
+
+  it("is all zeros, without errors, before anything happened", () => {
+    enable();
+    for (const range of ["7", "30", "all"] as const) {
+      const d = dash(range);
+      expect(d).toMatchObject({ leads: 0, contacted: { value: 0 }, replyRate: { value: 0, change: null }, waiting: { total: 0 }, coming: [], recent: [], accounts: [] });
+      expect(d.activity.points.every((p) => p.sent === 0 && p.replies === 0)).toBe(true);
+    }
+    expect(dash("7").activity.points).toHaveLength(7);
+    expect(dash("30").activity.points).toHaveLength(30);
+    expect(dash("all").activity).toMatchObject({ unit: "week" });
+    expect(dash("nonsense" as "7").range).toBe("30");
+  });
+
+  it("counts people, not emails, and compares with the days before", async () => {
+    await ready();
+    const [a, b, c] = ["a", "b", "c"].map((x) => newLead(`${x}@example.test`).id);
+    message(a, 1, "out", "first");
+    message(a, 0, "in", "reply", "question");
+    message(a, 0, "in", "reply", "question");
+    message(b, 6, "out", "first");
+    message(b, 2, "out", "followup");
+    message(b, 1, "in", "reply", "auto_reply");
+    // The week before: contacted, no answer.
+    message(c, 7, "out", "first");
+    const d = dash();
+    expect(d.contacted).toMatchObject({ value: 2, change: 1 });
+    expect(d.sent).toMatchObject({ value: 3, change: 2 });
+    expect(d.replyRate).toMatchObject({ value: 50, change: 50 });
+    expect(d.replied).toBe(1);
+    expect(d.replyTypes).toMatchObject({ question: 2, auto_reply: 1, other: 0 });
+    expect(d.pipeline).toMatchObject({ leads: 3, contacted: 3, replied: 1, meeting: 0 });
+    // The chart and the tiles say the same.
+    expect(d.activity.points.reduce((sum, p) => sum + p.sent, 0)).toBe(3);
+    expect(d.activity.points.at(-1)).toMatchObject({ sent: 0, replies: 2 });
+    expect(d.contacted.trend.reduce((x, y) => x + y, 0)).toBe(2);
+    expect(dash("all").contacted).toMatchObject({ value: 3, change: null });
+  });
+
+  it("an old first email answered only now doesn't push the rate over 100%", async () => {
+    await ready();
+    const old = newLead("old@example.test").id;
+    message(old, 20, "out", "first");
+    message(old, 0, "in", "reply", "question");
+    const fresh = newLead("new@example.test").id;
+    message(fresh, 1, "out", "first");
+    message(fresh, 0, "in", "reply", "meeting");
+    expect(dash().replyRate.value).toBe(100);
+  });
+
+  it("shows months when there are too many weeks", async () => {
+    await ready();
+    message(newLead().id, 400, "out", "first");
+    const { unit, points } = dash("all").activity;
+    expect(unit).toBe("month");
+    expect(points[0].sent).toBe(1);
+    expect(points).toHaveLength(14);
+  });
+
+  it("lists what waits, what comes next and what happened", async () => {
+    await ready();
+    const sent = await sentLead("ann@example.test");
+    const waits = addLead("bo@example.test", { name: "Bo" });
+    await write();
+    expect(dash().waiting).toEqual({ total: 1, first: 1, reply: 0, followup: 0, meeting: 0 });
+    expect(dash().coming).toEqual([]);
+    approve(openDraft(waits.id));
+    expect(dash().coming).toEqual([expect.objectContaining({ kind: "email", count: 1, who: "Bo", leadId: waits.id })]);
+    expect(dash().recent[0]).toMatchObject({ kind: "first", leadId: sent.id, review: false });
+    // A day before the follow-up is due, it is announced.
+    later(2 * DAY);
+    expect(dash().coming.find((x) => x.kind === "followup")).toMatchObject({ count: 1, who: "Ann" });
+    outreach.writer.setSettings({ followups: false });
+    expect(dash().coming.find((x) => x.kind === "followup")).toBeUndefined();
+    arrives("ann@example.test", "How much is it?");
+    await read();
+    await write();
+    expect(dash().recent[0]).toMatchObject({ kind: "received", intent: "question", review: true });
+    expect(dash().waiting).toMatchObject({ reply: 1 });
+  });
 });

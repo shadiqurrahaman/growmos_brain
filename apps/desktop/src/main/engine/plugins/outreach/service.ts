@@ -7,6 +7,7 @@ import type { SecretStore } from "../../secrets";
 import type { CalendarFactory } from "./calendar/types";
 import { MailAccounts, type MailProviderFactory, type SignIns } from "./accounts";
 import { localMidnight, outreachActive, type OutreachContext } from "./common";
+import { Dashboard } from "./dashboard";
 import { Drafts } from "./drafts";
 import { Finder, type FinderOptions } from "./finder/finder";
 import { realTransport } from "../../web/transport";
@@ -15,10 +16,11 @@ import { Inbox } from "./inbox";
 import { Leads } from "./leads";
 import { Meetings } from "./meetings";
 import { Sender } from "./sender";
+import { Templates } from "./templates";
 import { Writer } from "./writer";
 
 export const STATUS_WORDS: Record<LeadStatus, string> = {
-  scheduled: "scheduled",
+  scheduled: "not emailed yet",
   sending: "sending",
   sent: "waiting for a reply",
   replied: "replied",
@@ -41,6 +43,8 @@ export class OutreachService {
   readonly writer: Writer;
   readonly meetings: Meetings;
   readonly finder: Finder;
+  readonly templates: Templates;
+  readonly dashboard: Dashboard;
   private ctx: OutreachContext;
 
   constructor(opts: {
@@ -68,11 +72,13 @@ export class OutreachService {
     this.accounts = new MailAccounts(this.ctx, opts.mail, opts.secrets, opts.signIns);
     this.leads = new Leads(this.ctx, this.accounts);
     this.drafts = new Drafts(this.ctx, this.accounts, this.leads);
+    this.templates = new Templates(this.ctx);
     this.sender = new Sender(this.ctx, this.accounts, this.leads, this.drafts);
-    this.imports = new LeadImport(this.ctx, this.accounts, this.leads);
+    this.imports = new LeadImport(this.ctx, this.accounts, this.leads, this.drafts);
     this.finder = new Finder(this.ctx, { ai: opts.ai, agents: opts.agents }, this.leads, this.accounts, opts.finder ?? { web: realTransport });
     this.inbox = new Inbox(this.ctx, this.accounts, this.leads);
     this.writer = new Writer(this.ctx, { ai: opts.ai, agents: opts.agents, store: opts.store }, this.accounts, this.leads, this.drafts);
+    this.dashboard = new Dashboard(this.ctx, this.accounts, this.writer);
     this.meetings = new Meetings(this.ctx, this.accounts, this.leads, this.drafts, opts.calendar);
     this.meetings.onQueued = () => this.sender.kick();
     this.meetings.checkEmail = (id) => this.sender.checkUnknown(id);

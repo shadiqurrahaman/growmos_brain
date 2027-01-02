@@ -30,6 +30,7 @@ import { ignoreRepeatClick } from "../../components/plugins";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { openConnect } from "./connect";
 import { MeetingSettings } from "./MeetingSettings";
+import { ProviderLogo } from "./ProviderLogo";
 import { useOutreachLoad } from "./ui";
 import { useCardStyles } from "../../components/cardStyles";
 
@@ -164,6 +165,7 @@ export function EmailSettings({ toasterId, part }: { toasterId: string; part: Em
       {part === "mailboxes" && accounts.length === 0 && <span className={s.muted}>No mailbox connected</span>}
       {part === "mailboxes" && accounts.map((a) => (
         <div key={a.id} className={c.account} role="group" aria-label={a.email}>
+          <ProviderLogo provider={a.provider} />
           <div className={c.who}>
             <span>
               {a.isDefault && <Star16Filled aria-label="Default" role="img" color="#0f6cbd" />} <strong>{a.email}</strong>

@@ -1,13 +1,13 @@
 import { generateText, Output } from "ai";
 import type { z } from "zod";
-import type { ComposeHelp, ComposeHelpInput, EmailDraft, Lead, OutreachSettings } from "@growmos/shared";
+import { fillTemplate, PERSONAL_LINE, type ComposeHelp, type ComposeHelpInput, type EmailDraft, type FilledLine, type Lead, type OutreachSettings, type TemplateHelpInput, type TemplateUse } from "@growmos/shared";
 import type { AgentStore } from "../../agents";
 import { providerOf, toStructuredError, toUserError, type AiService, needsOwner, statusOf } from "../../ai";
 import { tx } from "../../db";
 import { UserError, type KnowledgeStore } from "../../knowledge";
 import { buildSystemPrompt, NO_OWNER, NO_SETUP, stripFences, type OwnerContext, type PromptKnowledge, type SetupContext } from "../../prompt";
 import type { AccountRow, MailAccounts } from "./accounts";
-import { isBlocked, LIMITS, meetingUnderWay, outreachActive, parseWhen, text, type OutreachContext } from "./common";
+import { cleanEmail, isBlocked, LIMITS, meetingUnderWay, outreachActive, parseWhen, text, type OutreachContext } from "./common";
 import { leadProblem, type DraftRow, type Drafts } from "./drafts";
 import {
   bodyOnly,
@@ -15,7 +15,11 @@ import {
   classifyRules,
   composed,
   composeRules,
+  draftedTemplate,
+  draftTemplateRules,
   EMAIL_LIMITS,
+  filling,
+  fillRules,
   hasPlaceholder,
   subjectAndBody,
   writerRules,
@@ -24,11 +28,10 @@ import {
 } from "./emailPrompts";
 import { MAX_FOLLOWUPS, type LeadRow, type Leads } from "./leads";
 import type { ReplyPlan } from "./meetings";
+import { cleanTemplate, readyTemplate } from "./templates";
 
 const EVERY_MS = 60_000;
 const FOLLOWUPS_EVERY_MS = 15 * 60_000;
-const WRITE_AHEAD_MS = 24 * 60 * 60_000;
-export const MAX_WAITING_FIRST = 30;
 const HISTORY_MESSAGES = 10;
 const HISTORY_CHARS = 2_000;
 const CHAT_MESSAGES = 12;
@@ -52,7 +55,7 @@ class Forbidden extends UserError {}
 /** Trying again won't help. */
 class GiveUp extends UserError {}
 
-type JobKind = "classify" | "answer" | "asked" | "first" | "followup";
+type JobKind = "classify" | "answer" | "asked" | "followup";
 type Job = { kind: JobKind; leadId: string; messageId?: string };
 
 type Written = { subject: string; body: string; sources: string[]; tokensIn: number; tokensOut: number };
@@ -60,8 +63,8 @@ type Written = { subject: string; body: string; sources: string[]; tokensIn: num
 type MessageRow = { id: string; direction: "in" | "out"; subject: string; body: string; intent: string | null; step: string | null };
 
 /**
- * Everything the AI does for outreach, one call at a time: reads new replies, then writes answers, first emails and
- * follow-ups. It only ever saves drafts that wait for approval, and its AI calls have no tools. What is still to do
+ * Everything the AI does for outreach, one call at a time: reads new replies, then writes answers, the emails the owner
+ * asked for, and follow-ups. A first email is never written by itself, only when asked (owner). It only ever saves drafts that wait for approval, and its AI calls have no tools. What is still to do
  * is in the database, so a restart goes on where it was.
  */
 export class Writer {
@@ -93,15 +96,7 @@ export class Writer {
   ) {}
 
   get pausedMessage(): string | null {
-    if (this.paused) return this.paused.message;
-    // The limit on first emails counts these, so nothing new is written until the owner looks at them.
-    const { n } = this.ctx.db
-      .prepare(
-        `SELECT count(*) AS n FROM leads l WHERE l.status = 'scheduled' AND l.write_error IS NOT NULL
-           AND NOT EXISTS (SELECT 1 FROM email_drafts d WHERE d.lead_id = l.id AND d.to_owner = 0 AND d.status IN ('pending', 'approved', 'sending', 'failed', 'unknown'))`,
-      )
-      .get() as { n: number };
-    return n >= MAX_WAITING_FIRST ? `${n} emails couldn't be written. Write them again or stop those leads.` : null;
+    return this.paused?.message ?? null;
   }
 
   start() {
@@ -183,7 +178,6 @@ export class Writer {
       if (job.kind === "classify") await this.classify(job.leadId, job.messageId!, signal);
       else if (job.kind === "asked") await this.asked(job.leadId, signal);
       else if (job.kind === "answer") await this.answer(job.leadId, signal);
-      else if (job.kind === "first") await this.first(job.leadId, signal);
       else await this.followup(job.leadId, false, signal);
       return true;
     } catch (err) {
@@ -245,33 +239,6 @@ export class Writer {
     );
     if (asked) return asked;
 
-    // A long list must not be written before the owner has read any of it.
-    // Those that failed or are being tried again count too: each one costs.
-    const waiting = all<{ n: number }>(
-      `SELECT (SELECT count(*) FROM email_drafts WHERE kind = 'first' AND status = 'pending') +
-         (SELECT count(*) FROM leads l WHERE l.status = 'scheduled' AND (l.write_tries > 0 OR l.write_error IS NOT NULL)
-            AND NOT EXISTS (SELECT 1 FROM email_drafts d WHERE d.lead_id = l.id AND d.to_owner = 0 AND d.status IN ('pending', 'approved', 'sending', 'failed', 'unknown'))) AS n`,
-    )[0].n;
-    {
-      const first = pick(
-        all<{ id: string }>(
-          `SELECT l.id FROM leads l WHERE ${ready} AND l.status = 'scheduled' AND l.send_at <= ? AND l.bounced_at IS NULL
-             ${waiting < MAX_WAITING_FIRST ? "" : "AND l.write_tries > 0"}
-             AND coalesce(l.email_verified, 1) = 1
-             AND NOT EXISTS (SELECT 1 FROM do_not_contact n WHERE n.email = l.email)
-             AND NOT EXISTS (SELECT 1 FROM email_drafts d WHERE d.lead_id = l.id AND d.to_owner = 0
-               AND (d.status IN ('pending', 'approved', 'sending', 'failed', 'unknown') OR (d.kind = 'first' AND d.status = 'skipped')))
-             AND EXISTS (SELECT 1 FROM mail_accounts a WHERE a.status = 'ok' AND (l.account_id IS NULL OR a.id = l.account_id))
-           ORDER BY l.send_at, l.rowid LIMIT ?`,
-          now,
-          new Date(this.ctx.now().getTime() + WRITE_AHEAD_MS).toISOString(),
-          // Enough to get past those already tried in this round.
-          String(tried.size + 1),
-        ).map((r) => ({ kind: "first", leadId: r.id })),
-      );
-      if (first) return first;
-    }
-
     if (!followups || !this.settings().followups) return null;
     return pick(
       all<LeadRow>(
@@ -290,6 +257,17 @@ export class Writer {
     const { firstWaitDays, secondWaitDays } = this.settings();
     const wait = (lead.followups_sent === 0 ? firstWaitDays : secondWaitDays) * DAY_MS;
     return this.ctx.now().getTime() >= new Date(lead.last_outbound_at).getTime() + wait && this.followupAllowed(lead);
+  }
+
+  /** Follow-ups that will be written by then if nobody answers, the soonest first. */
+  followupsUntil(until: Date): { at: string; leadId: string; who: string }[] {
+    const settings = this.settings();
+    if (!settings.followups) return [];
+    return (this.ctx.db.prepare("SELECT * FROM leads WHERE status = 'sent' AND followups_sent < ? AND bounced_at IS NULL AND last_outbound_at IS NOT NULL").all(MAX_FOLLOWUPS) as LeadRow[])
+      .map((l) => ({ lead: l, at: new Date(l.last_outbound_at!).getTime() + (l.followups_sent === 0 ? settings.firstWaitDays : settings.secondWaitDays) * DAY_MS }))
+      .filter((x) => x.at <= until.getTime() && !this.openDraft(x.lead.id) && !leadProblem(this.ctx.db, x.lead, "followup"))
+      .sort((a, b) => a.at - b.at)
+      .map((x) => ({ at: new Date(x.at).toISOString(), leadId: x.lead.id, who: x.lead.name || x.lead.email }));
   }
 
   /** No follow-up while they answered, might have answered, or their mailbox is not being read. */
@@ -436,7 +414,9 @@ export class Writer {
     const account = this.accountFor(lead);
     if (!account || this.openDraft(leadId) || leadProblem(this.ctx.db, lead, "first")) return this.asksDone(leadId);
     const before = this.snapshot(leadId);
-    const written = await this.write("first", "first", lead, account, { query: lead.description }, signal);
+    const written = lead.write_template
+      ? await this.fill(lead, account, JSON.parse(lead.write_template) as TemplateUse, signal)
+      : await this.write("first", "first", lead, account, { query: lead.description }, signal);
     if (!this.unchanged(before, leadId, signal)) return;
     this.drafts.create({ leadId, kind: "first", subject: written.subject, body: written.body, ai: written });
     this.succeeded(leadId);
@@ -457,7 +437,7 @@ export class Writer {
     this.succeeded(leadId);
   }
 
-  /** "Write again": now, whatever the send time and the limits say. */
+  /** "Write email" and "Write again": now, whatever the send time says. */
   private async asked(leadId: string, signal: AbortSignal) {
     const lead = this.leads.require(leadId);
     if (this.closed(lead) || this.openDraft(leadId)) return this.asksDone(leadId);
@@ -470,19 +450,46 @@ export class Writer {
 
   // ── The owner's requests ──────────────────────────────────────────────
 
-  /** For a lead the writer gave up on, or whose email was skipped. */
-  writeAgain(leadId: string): Lead {
+  /**
+   * First emails for the leads the owner picked, all from one template if given. Leaves out those already emailed or that
+   * can't be; how many it writes for.
+   */
+  writeFirst(leadIds: string[], template?: TemplateUse): number {
+    if (!outreachActive(this.ctx.db)) throw new UserError(OFF);
+    const asked = template ? readyTemplate(template) : undefined;
+    if (!this.accounts.defaultRow()) throw new UserError("Connect a mail account first.");
+    let n = 0;
+    for (const id of new Set(leadIds)) {
+      const lead = this.leads.row(id);
+      if (!lead || lead.last_outbound_at || (lead.write_asked && !lead.write_error) || this.leads.answered(id)) continue;
+      try {
+        this.writeAgain(id, asked);
+        n++;
+      } catch (err) {
+        if (!(err instanceof UserError)) throw err;
+      }
+    }
+    return n;
+  }
+
+  /** For a lead without an email yet, one the writer gave up on, or whose email was skipped. */
+  writeAgain(leadId: string, template?: TemplateUse): Lead {
     if (!outreachActive(this.ctx.db)) throw new UserError(OFF);
     const lead = this.leads.require(leadId);
     if (this.openDraft(leadId)) throw new UserError("There is already an email waiting for this lead.");
     if (this.closed(lead)) throw new UserError("This lead can't be emailed any more.");
     const answered = this.leads.answered(leadId);
     if (!answered && lead.last_outbound_at && lead.status !== "sent") throw new UserError("There is nothing to write for this lead.");
+    if (!answered && !lead.last_outbound_at) {
+      const problem = leadProblem(this.ctx.db, lead, "first");
+      if (problem) throw new UserError(problem);
+      if (!this.accountFor(lead)) throw new UserError("Connect a mail account first.");
+    }
     if (!answered && this.leads.followupsSent(leadId) >= MAX_FOLLOWUPS) throw new UserError("Both follow-ups were already sent.");
     tx(this.ctx.db, () => {
       this.ctx.db
-        .prepare("UPDATE leads SET write_error = NULL, write_tries = 0, write_after = NULL, write_asked = ? WHERE id = ?")
-        .run(answered ? 0 : 1, leadId);
+        .prepare("UPDATE leads SET write_error = NULL, write_tries = 0, write_after = NULL, write_asked = ?, write_template = ? WHERE id = ?")
+        .run(answered ? 0 : 1, template ? JSON.stringify(template) : null, leadId);
       if (answered && !this.ctx.db.prepare("SELECT 1 FROM lead_messages WHERE lead_id = ? AND step IS NOT NULL").get(leadId)) {
         this.ctx.db
           .prepare(
@@ -576,8 +583,11 @@ export class Writer {
     if (last?.from !== "Owner") throw new UserError("Say what the email should be about.");
 
     const line = (v: unknown, max: number) => text(v, max).replace(/\s+/g, " ");
-    const name = line(input.name, LIMITS.name);
-    const company = line(input.company, LIMITS.company);
+    const template = input.template ? cleanTemplate(input.template) : null;
+    // Someone who is a lead already: what is known about them.
+    const known = this.ctx.db.prepare("SELECT * FROM leads WHERE email = ? ORDER BY created_at DESC, rowid DESC LIMIT 1").get(cleanEmail(input.to)) as LeadRow | undefined;
+    const name = line(input.name, LIMITS.name) || (known?.name ?? "");
+    const company = line(input.company, LIMITS.company) || (known?.company ?? "");
     const subject = line(input.subject, LIMITS.subject);
     const body = text(input.body, LIMITS.body);
     const account = input.accountId ? this.accounts.row(input.accountId) : this.accounts.defaultRow();
@@ -586,14 +596,17 @@ export class Writer {
     const { signal } = this.controller;
     try {
       const agent = this.agent();
-      const query = [last.text, subject, company].filter(Boolean).join("\n");
+      const query = [last.text, template?.body ?? "", subject, company].filter(Boolean).join("\n");
       const { system } = await this.agentPrompt(agent, query);
-      const instructions = `${system}\n\n${composeRules(sender)}`;
+      const instructions = `${system}\n\n${composeRules(sender, !!template)}`;
       const prompt = [
-        `<lead-data>\n${stripFences(`Name: ${name || "unknown"}\nEmail: ${line(input.to, 320) || "unknown"}\nCompany: ${company || "unknown"}`)}\n</lead-data>`,
+        `<lead-data>\n${stripFences(`Name: ${name || "unknown"}\nEmail: ${line(input.to, 320) || "unknown"}\nCompany: ${company || "unknown"}${known?.description ? `\nWhat the owner noted: ${known.description}` : ""}`)}\n</lead-data>`,
+        template ? `<template>\n${stripFences(`Subject: ${template.subject}\n\n${template.body}`)}\n</template>` : "",
         subject || body ? `<current-email>\n${stripFences(`Subject: ${subject}\n\n${body}`)}\n</current-email>` : "Nothing is written yet.",
         `The chat so far:\n${chat.map((m) => `${m.from}: ${stripFences(m.text)}`).join("\n")}`,
-      ].join("\n\n");
+      ]
+        .filter(Boolean)
+        .join("\n\n");
 
       let complaint = "";
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -615,9 +628,44 @@ export class Writer {
                 ? "it had a placeholder left to fill in"
                 : "";
         if (!problem) return { reply: reply || "Here it is.", email };
-        complaint = `Your last answer was not usable because ${problem}. Write it again.`;
+        complaint = `Your last answer was not usable because ${problem}. Write it again${template ? ", or ask the owner for what is missing" : ""}.`;
       }
       throw new UserError("The email couldn't be written.");
+    } catch (err) {
+      if (signal.aborted) throw new UserError(OFF);
+      throw err;
+    }
+  }
+
+  /** The AI drafts a template, or changes the one on screen. Stores nothing. */
+  async templateHelp(input: TemplateHelpInput): Promise<TemplateUse> {
+    if (!outreachActive(this.ctx.db)) throw new UserError(OFF);
+    const wish = text(input?.wish, HISTORY_CHARS);
+    if (!wish) throw new UserError("Say what the template should be about.");
+    const subject = text(input.subject, LIMITS.subject);
+    const body = text(input.body, LIMITS.body);
+    const { signal } = this.controller;
+    try {
+      const agent = this.agent();
+      const { system } = await this.agentPrompt(agent, [wish, subject].filter(Boolean).join("\n"));
+      const prompt = [
+        subject || body ? `<current-template>\n${stripFences(`Subject: ${subject}\n\n${body}`)}\n</current-template>` : "",
+        `<wish>\n${stripFences(wish)}\n</wish>`,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      let complaint = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { output } = await this.ask(draftedTemplate, `${system}\n\n${draftTemplateRules()}`, [prompt, complaint].filter(Boolean).join("\n\n"), signal, agent.card.model);
+        if (signal.aborted || !outreachActive(this.ctx.db)) throw new UserError(OFF);
+        try {
+          return cleanTemplate({ ...output, name: text(output.name, 60) || "New template" });
+        } catch (err) {
+          if (!(err instanceof UserError)) throw err;
+          complaint = `Your last answer was not usable: ${err.message} Write it again.`;
+        }
+      }
+      throw new UserError("The template couldn't be written.");
     } catch (err) {
       if (signal.aborted) throw new UserError(OFF);
       throw err;
@@ -725,6 +773,65 @@ export class Writer {
               ? "it had a placeholder left to fill in"
               : "";
       if (!problem) return { subject, body, sources: hits.map((h) => h.title), tokensIn, tokensOut };
+      complaint = `Your last answer was not usable because ${problem}. Write it again.`;
+    }
+    throw new GiveUp("The email couldn't be written.");
+  }
+
+  /**
+   * A first email from a template. The text is the owner's, word for word: code puts the names in, the AI adds only the
+   * personal line and words the lines again whose name or company isn't known. Without either there is no AI call.
+   */
+  private async fill(lead: LeadRow, account: AccountRow, template: TemplateUse, signal: AbortSignal): Promise<Written> {
+    const values = { name: lead.name, company: lead.company, myName: account.sender_name };
+    const subject = fillTemplate(template.subject, values);
+    const body = fillTemplate(template.body, values);
+    const all = [...subject, ...body];
+    const plain = (l: FilledLine) => l.parts.map((p) => (p.kind === "missing" ? `(missing ${p.text})` : p.text)).join("");
+    const open = all.filter((l) => l.reword).map(plain);
+    const personal = all.some((l) => l.parts.some((p) => p.kind === "ai"));
+    const done = (line: string, lines: string[]) => {
+      const reworded = [...lines];
+      const put = (ls: FilledLine[]) => joinLines(ls.map((l) => putLine(l, l.reword ? reworded.shift()! : null, line)));
+      return { subject: put(subject).replace(/\s+/g, " ").trim(), body: put(body).trim(), sources: [template.name] };
+    };
+    if (!open.length && !personal) return { ...done("", []), tokensIn: 0, tokensOut: 0 };
+
+    const agent = this.agent();
+    const { system } = await this.agentPrompt(agent, lead.description);
+    const prompt = [
+      `<lead-data>\n${stripFences(
+        `Name: ${lead.name || "unknown"}\nCompany: ${lead.company || "unknown"}\nWhat the owner noted: ${lead.description.replace(/\s+/g, " ") || "nothing"}`,
+      )}\n</lead-data>`,
+      `<email>\n${stripFences(`Subject: ${subject.map(plain).join("")}\n\n${body.map(plain).join("\n")}`)}\n</email>`,
+      open.length ? `<lines>\n${open.map((l, i) => `${i + 1}. ${stripFences(l)}`).join("\n")}\n</lines>` : "",
+    ].filter(Boolean);
+    // A company may be called "Foo [Bar]": only what the AI added counts as a placeholder.
+    const unfinished = (s: string) =>
+      hasPlaceholder([lead.name, lead.company, account.sender_name].filter(Boolean).reduce((rest, v) => rest.replaceAll(v, " "), s).replaceAll(PERSONAL_LINE, " "));
+    let complaint = "";
+    let tokensIn = 0;
+    let tokensOut = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await this.ask(filling, `${system}\n\n${fillRules()}`, [...prompt, complaint].filter(Boolean).join("\n\n"), signal, agent.card.model);
+      tokensIn += result.tokensIn;
+      tokensOut += result.tokensOut;
+      const line = personal ? text(result.output.personal_line, LIMITS.body).replace(/\s+/g, " ") : "";
+      const lines = open.length ? result.output.lines.map((l) => text(l, LIMITS.body).replace(/\s+/g, " ")) : [];
+      const has = (s: string) => s.split(PERSONAL_LINE).length - 1;
+      const problem =
+        line.length > 600 || line.split(" ").length > 60
+          ? "the personal line was too long"
+          : line.includes(PERSONAL_LINE) || unfinished(line)
+            ? "the personal line had a placeholder in it"
+            : lines.length !== open.length || lines.some((l) => !l)
+              ? `"lines" must have exactly ${open.length} texts`
+              : lines.some((l, i) => unfinished(l) || /\(missing /i.test(l) || has(l) !== has(open[i]))
+                ? "a line still had a placeholder, or lost the personal line"
+                : lines.some((l, i) => l.length > open[i].length + 80)
+                  ? "a line was much longer than before"
+                  : "";
+      if (!problem) return { ...done(line, lines), tokensIn, tokensOut };
       complaint = `Your last answer was not usable because ${problem}. Write it again.`;
     }
     throw new GiveUp("The email couldn't be written.");
@@ -875,3 +982,30 @@ export class Writer {
 }
 
 const key = (j: Job) => `${j.kind}:${j.messageId ?? j.leadId}`;
+
+/** One line of a filled template, or null when it only held a personal line there is nothing to say in. */
+function putLine(line: FilledLine, reworded: string | null, personal: string): string | null {
+  // The values go in piece by piece, so a name that looks like a field stays a name.
+  const s =
+    reworded === null
+      ? line.parts.map((p) => (p.kind === "ai" ? personal : p.text)).join("")
+      : reworded.split(PERSONAL_LINE).join(personal);
+  if (personal || !(reworded?.includes(PERSONAL_LINE) ?? line.parts.some((p) => p.kind === "ai"))) return s;
+  const rest = s.replace(/ {2,}/g, " ").trim();
+  return rest || null;
+}
+
+/** A line that fell out takes the empty line after it along. */
+function joinLines(lines: (string | null)[]): string {
+  const out: string[] = [];
+  let fell = false;
+  for (const line of lines) {
+    if (line === null) fell = true;
+    else if (fell && !line.trim() && !(out.at(-1) ?? "").trim()) continue;
+    else {
+      out.push(line);
+      fell = false;
+    }
+  }
+  return out.join("\n");
+}

@@ -3,6 +3,7 @@
  */
 
 import type { ChatLine } from "../index";
+import type { EmailTemplate, EmailTemplateInput, TemplateHelpInput, TemplateUse } from "./emailTemplates";
 
 // ── Outreach: leads, emails, mail accounts ─────────────────────────────────
 
@@ -61,8 +62,8 @@ export type Lead = {
   preferredTime: string | null;
   /** "Read it in your mailbox." when the text of their latest reply couldn't be read. */
   notice: string | null;
-  /** The AI writer: writing for this lead right now, gave up (offer "Write again"), or neither. */
-  writing: "writing" | "failed" | null;
+  /** The AI writer: writing for this lead right now, asked to and not begun (or trying again later), gave up (offer "Write again"), or neither. */
+  writing: "writing" | "waiting" | "failed" | null;
   writeError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -166,6 +167,8 @@ export type ComposeHelpInput = {
   subject?: string;
   body?: string;
   accountId?: string | null;
+  /** The template to write it from. The AI fills it in and asks in `reply` for what it doesn't know. */
+  template?: TemplateUse;
   messages: ComposeMessage[];
 };
 
@@ -238,6 +241,48 @@ export type OutreachNumbers = {
   meetingsComing: number;
   /** Lead searches that ended and were not opened yet. */
   newSearches: number;
+};
+
+// ── Dashboard ────────────────────────────────────────────────────────────
+
+/** The last 7 or 30 days (today included), or everything. */
+export type DashboardRange = "7" | "30" | "all";
+/** `change`: against the same number of days before, null when there is nothing to compare. `trend`: 12 points. */
+export type DashboardMetric = { value: number; change: number | null; trend: number[] };
+/** `start` is the local midnight a bar begins at. */
+export type DashboardActivity = { unit: "day" | "week" | "month"; points: { start: string; sent: number; replies: number }[] };
+/** `email`: approved ones; `followup`: those the AI will write. `at`, `who` and `leadId` are the first of `count`. */
+export type DashboardComing = { kind: "meeting" | "email" | "followup"; at: string; count: number; who: string; leadId: string };
+/** `reply` is ours, `received` is theirs. For `meeting`, `text` is its start time. `review`: something of it waits in Approvals. */
+export type DashboardEvent = {
+  kind: "received" | "bounce" | "first" | "followup" | "reply" | "meeting" | "failed";
+  at: string;
+  leadId: string;
+  who: string;
+  text: string;
+  intent: ReplyIntent | null;
+  review: boolean;
+};
+
+export type OutreachDashboard = {
+  range: DashboardRange;
+  active: boolean;
+  paused: string | null;
+  leads: number;
+  contacted: DashboardMetric;
+  sent: DashboardMetric;
+  /** Percent of the leads contacted in this time who have answered by now; `replied` is how many. */
+  replyRate: DashboardMetric;
+  replied: number;
+  meetings: DashboardMetric;
+  waiting: { total: number; first: number; reply: number; followup: number; meeting: number };
+  activity: DashboardActivity;
+  /** All leads, whatever the range. */
+  pipeline: { leads: number; contacted: number; replied: number; meeting: number; notEmailed: number; stopped: number; failed: number };
+  replyTypes: Record<ReplyIntent, number>;
+  coming: DashboardComing[];
+  accounts: MailAccount[];
+  recent: DashboardEvent[];
 };
 
 // ── Finding new leads ────────────────────────────────────────────────────
@@ -414,6 +459,9 @@ export type LeadImportRow = {
   /** ISO, or null = as soon as approved. */
   sendAt: string | null;
   from: string;
+  /** The first email as written in the file ("" = none); it is used unchanged. */
+  subject: string;
+  body: string;
   /** Why this row can't be imported, or null. */
   problem: string | null;
   /** Why it looks like a repeat (it can still be ticked), or null. */
@@ -421,7 +469,8 @@ export type LeadImportRow = {
 };
 
 export type LeadImportPreview = { token: string; fileName: string; rows: LeadImportRow[]; warnings: string[] };
-export type LeadImportResult = { added: number; skipped: { row: number; reason: string }[] };
+/** `emails`: how many came with their own first email, now waiting for approval. */
+export type LeadImportResult = { added: number; emails: number; skipped: { row: number; reason: string }[] };
 
 // ── Meetings ───────────────────────────────────────────────────────────────
 
@@ -580,8 +629,8 @@ export type OutreachApi = {
     resume(ids: string[]): Promise<number>;
     /** Opens the file picker (.xlsx or .csv) and reads the file. Nothing is saved. null = cancelled. */
     importPreview(): Promise<LeadImportPreview | null>;
-    /** Imports the ticked rows of that preview (once). */
-    importCommit(token: string, rows: number[]): Promise<LeadImportResult>;
+    /** Imports the ticked rows of that preview (once). `subject`: for emails in the file that have none (then required). */
+    importCommit(token: string, rows: number[], subject?: string): Promise<LeadImportResult>;
   };
   /** Finding new leads on the web. Nothing is emailed; `outreach.onChanged` fires while a search runs. */
   finder: {
@@ -603,6 +652,7 @@ export type OutreachApi = {
   };
   outreach: {
     numbers(): Promise<OutreachNumbers>;
+    dashboard(range: DashboardRange): Promise<OutreachDashboard>;
     /** Without `status`: everything that needs something (pending, approved, sending, failed, unknown). */
     drafts(filter?: { status?: DraftStatus | DraftStatus[]; leadId?: string }): Promise<EmailDraft[]>;
     /** An email the owner writes for a lead. It still has to be approved. */
@@ -634,7 +684,21 @@ export type OutreachApi = {
     composeHelp(input: ComposeHelpInput): Promise<ComposeHelp>;
     /** A new email written by the owner: makes the lead and its first email together, or neither. */
     compose(input: ComposeInput): Promise<EmailDraft>;
-    /** Has the AI write again for a lead it gave up on, or whose email was skipped. Returns at once. */
+    /**
+     * Has the AI write the first email to these leads. Only this (or writeAgain) starts a first email, never a connected
+     * mailbox or a new lead. With a template its text is kept word for word and the AI adds only the personal line.
+     * Leaves out those that already have one or can't be emailed. Returns at once: for how many.
+     */
+    writeFirst(leadIds: string[], template?: TemplateUse): Promise<number>;
+    /** Oldest first; the ready-made ones are added the first time. */
+    templates(): Promise<EmailTemplate[]>;
+    /** New without `id`. Refused when a field is unknown or the name is taken; gaps may stay open. */
+    saveTemplate(input: EmailTemplateInput): Promise<EmailTemplate>;
+    /** Emails already asked for or written with it stay as they are. */
+    deleteTemplate(id: string): Promise<void>;
+    /** The AI drafts a template from a description, or changes the one on screen. Stores nothing. */
+    templateHelp(input: TemplateHelpInput): Promise<TemplateUse>;
+    /** The same for one lead, also one it gave up on or whose email was skipped. Returns at once. */
     writeAgain(leadId: string): Promise<Lead>;
     /**
      * Opens the file picker. Returns names for `attachments`; a file from outside the GrowMos folder is copied into it.
@@ -662,10 +726,12 @@ export type OutreachApi = {
     connect(input: MailConnectInput): Promise<MailAccount>;
     test(id: string): Promise<MailAccount>;
     signInOptions(): Promise<MailSignInOptions>;
-    /** Sign in with Google (opens the browser) or Microsoft (sends a code, see onSignInCode). Resolves when connected. */
+    /** Sign in with Google (opens the browser, see also onSignInLink) or Microsoft (sends a code, see onSignInCode). Resolves when connected. */
     signIn(input: MailSignInInput): Promise<MailAccount>;
     cancelSignIn(): Promise<void>;
     onSignInCode(listener: (code: MailSignInCode) => void): () => void;
+    /** Google only: the address of its page, to open in another browser on this PC. */
+    onSignInLink(listener: (url: string) => void): () => void;
     /** A changed name takes back the approval of emails waiting to go out from this mailbox. */
     setSenderName(id: string, name: string): Promise<MailAccount[]>;
     /** Refused while it is sending. Leads and history stay; its approved emails wait for approval again. */

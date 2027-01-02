@@ -622,6 +622,10 @@ describe("adding results", () => {
     expect(anna).toMatchObject({ createdBy: "finder", company: "Bright Smile Dental" });
     expect(anna.description).toContain("Why they fit (AI's words)");
     expect(anna.description).toContain("https://bright-smile.example.test/team");
+    // Adding them writes nothing; the owner asks for the emails.
+    await outreach.writer.tick();
+    expect(drafts()).toEqual([]);
+    expect(outreach.writer.writeFirst(leads().map((l) => l.id))).toBe(2);
     await outreach.writer.tick();
     expect(drafts().map((d) => d.status)).toEqual(["pending", "pending"]);
     await outreach.sender.tick();

@@ -28,6 +28,9 @@ export type LeadRow = {
   bounced_at: string | null;
   write_error: string | null;
   write_tries: number;
+  write_asked: number;
+  /** The template its first email was asked with (JSON), or null: the AI writes all of it. */
+  write_template: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -118,7 +121,7 @@ export const toLead = (r: ListRow, writingId: string | null = null): Lead => ({
   summary: r.summary,
   preferredTime: r.preferred_time,
   notice: notice(r),
-  writing: writingId === r.id ? "writing" : r.write_error ? "failed" : null,
+  writing: writingId === r.id ? "writing" : r.write_error ? "failed" : r.write_asked ? "waiting" : null,
   writeError: r.write_error,
   id: r.id,
   email: r.email,

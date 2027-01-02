@@ -45,35 +45,46 @@ Steps marked **(real AI)** have words written by a real AI, so they are differen
 2. Click **Plugins**. If **Outreach** does not show **Enabled**, click **Enable**. Answer the setup questions (see guide 6), or click **Finish later**.
    - [ ] **Outreach** shows **Enabled**, and the menu on the left has **Leads**.
 
-### Make an app password
+### Connect Gmail
 
-An **app password** is a special password that only GrowMos uses. It is not your normal password, and you can delete it at any time.
-
-For **Gmail**:
-
-3. In your web browser, open your Google Account, then **Security**, and turn on **2-Step Verification** if it is off.
-4. Open `https://myaccount.google.com/apppasswords`. Type the name `GrowMos` and click **Create**.
-   - [ ] Google shows 16 letters. Keep this page open until step 8. (The spaces don't matter.)
-   - If Google says app passwords are not available (common with work or school accounts), use another mailbox.
-
-For **Yahoo** or **Zoho**, the box in step 7 tells you where to make the app password, and has an **Open page** link. For Zoho, IMAP must be on as well.
-
-### Connect
-
-5. In GrowMos click **Settings**, find the **Email** box and click **Connect mailbox**.
-   - [ ] A window **Connect mailbox** with **Gmail**, **Outlook / Microsoft 365**, **Yahoo Mail**, **Zoho Mail** and **Other / my own mail server**.
-   - [ ] **Outlook / Microsoft 365** is grey and says **Not available yet**. This is expected: Outlook, Hotmail and Microsoft 365 mailboxes can't be used yet.
-6. Click your provider, for example **Gmail**.
-   - [ ] There is **no** "Sign in with Google" button. This is expected for now: you use the app password.
-7. Fill in **Your name** (your real first name: emails are signed with it), **Email address** and **App password** (for your own mail server the box is called **Password**, and it also asks for the server names).
-8. Click **Connect**.
+3. In GrowMos click **Outreach** in the menu, then **Settings**, find **Mailboxes** and click **Connect mailbox**.
+   - [ ] A window **Connect mailbox** shows **Gmail**, **Outlook / Microsoft 365**, **Yahoo Mail** and **Zoho Mail**, each with its own coloured logo, and **Other / my own mail server**.
+   - [ ] **Outlook / Microsoft 365** is grey and says **Not available yet**. This is expected.
+4. Click **Gmail**.
+   - [ ] Your browser opens a Google page. GrowMos says **Waiting for Google** and shows a **Sign-in link**.
+   - To use another browser: click **Copy link** and paste it there. It must be on **this** PC.
+5. Choose your Google account.
+   - If Google says **Google hasn't verified this app**, click **Advanced**, then **Go to ...**. This is expected for now.
+   - If Google says **Access blocked**, your address is not on the tester list yet. Ask the developer to add it.
+6. Tick **all** the boxes (mail and calendar) and click **Continue**.
+   - [ ] The browser says **Signed in**.
+7. Go back to GrowMos.
+   - [ ] It says **All set**, with your address, **Mail** and **Calendar**.
+8. Check **Your name** (your real name: emails are signed with it) and click **Done**.
    - [ ] A message says **Mailbox connected**.
-   - [ ] Under **Email** you see your address, **Connected**, and a line like **Gmail · Your name · 0 of 400 today · Read just now** (the number differs per provider).
-   - If it says **The mail server didn't accept the username or password**, make a new app password and try again.
+   - [ ] Under **Mailboxes** you see the Gmail logo, your address, **Connected**, and a line like **Gmail · Your name · 0 of 400 today · Read just now**.
 9. Click **Test** next to your mailbox.
    - [ ] A message says **Mailbox works**.
 
+**Yahoo, Zoho, your own server, or Gmail without the Google page:** these use an **app password**, a special password that only GrowMos uses. Click your provider (for Gmail, then click **Use an app password**), fill in your name, address and the app password, and click **Connect**. The window tells you where to make the password and has an **Open page** link. For Zoho, IMAP must be on as well.
+
 Write down the daily limit you see (the number after "of"): ______. You need it in part G.
+
+---
+
+### The dashboard (5 minutes, look again after Part D)
+
+D1. Click **Outreach** in the menu.
+   - [ ] **Dashboard** opens first. At the top: **Leads contacted**, **Emails sent**, **Reply rate**, **Meetings booked**, **Waiting for you**.
+   - [ ] Before you have sent anything, it shows zeros and short words like **No emails yet**, and no error.
+
+D2. Later, when emails were sent and answered, come back here.
+   - [ ] The numbers are right. Count your test emails to check.
+   - [ ] **Email activity**: move the mouse over a day and a small box shows the date, sent and replies.
+   - [ ] **7 days**, **30 days** and **All time** change the tiles, the chart and **Reply types**. **Pipeline** always shows all time.
+   - [ ] **Review** opens **Approvals**. A click on a name opens that lead.
+   - [ ] **Mailboxes** shows how many emails went out today, like **1 / 400**.
+   - [ ] **Coming up** shows booked meetings (7 days), approved emails and follow-ups (2 days).
 
 ---
 
@@ -83,7 +94,7 @@ Write down the daily limit you see (the number after "of"): ______. You need it 
     - [ ] **No leads yet**, with **Find leads**, **Import** and **Add lead**. (If you already have leads, that is fine.)
 11. Click **Add lead**. Fill in **Email** = address A, **Name**, **Company**, and **About them** (one or two true sentences, for example what kind of work they do). Leave **Not before** empty. Click **Add**.
     - [ ] A message says **Lead added**.
-    - [ ] A row appears. **Status** is **Scheduled**. **Next** shows **Writing...**, then within about a minute **Email waiting**.
+    - [ ] A row appears with the status **New**. If you saved an email with it, **Next** shows **Email waiting**.
     - [ ] Nothing has arrived at address A. **Do not approve yet.**
 
 ### Import a small list
@@ -105,7 +116,72 @@ Write down the daily limit you see (the number after "of"): ______. You need it 
     - [ ] The `wrong-address` row says **Not a valid email address** and can't be ticked.
 15. Click **Import 1**.
     - [ ] It says **1 added**. Click **Done**.
-    - [ ] Leads now has two rows. After a minute both show **Email waiting**.
+    - [ ] Leads now has two rows. Both have the status **New** and **No email yet**. **GrowMos writes no first email by itself**, also not when you connect a mailbox.
+    - [ ] Tick both rows and click **Write email**. A window opens; **AI writes all** is chosen. Click **Write 2 emails**. Within about a minute both show **Email waiting**.
+
+**Optional: a list that already has your own emails.** Add the columns `subject` and `body` to the file (`First mail`, `Email body` or `Message` also work as the name of the text column). With your own text, `description` may be empty. Use an address that is not a lead yet.
+
+   - [ ] The preview has a column **First email** with your subject and text.
+   - [ ] If a row has a text but no subject, the window asks for a **Subject** and **Import** stays grey until you type one.
+   - [ ] After importing it says how many **emails in Approvals**. The text there is **exactly** what you wrote, line breaks included.
+   - [ ] Click **Edit** on that email, change a word, **Save**: your change stays. **Write email** leaves it alone.
+
+### Email templates (15 minutes, real AI)
+
+One text for many people. Your words stay exactly as you wrote them. GrowMos puts in the name and the company, and the AI adds only one **personal line** for each person.
+
+Use leads that have no email yet: import a list with 3 to 5 test addresses, each with a true **description**. Leave the **name** empty for one of them and the **company** empty for another.
+
+T1. Click **Outreach**, then the **Templates** tab.
+   - [ ] Four templates: **Introduction**, **Special offer**, **Meeting request**, **Reconnect**, each with a yellow **Fill in** mark.
+
+T2. Click **New template**. In the top box type what the email is about, for example `offer a free website check to small shops`, and click **Draft**.
+   - [ ] Name, Subject and Text are filled in. The text has `{name}` and `{personal line}`.
+   - [ ] The AI invents no price or fact. Where it needs one from you, it leaves a gap like `[your price]`.
+   - [ ] The arrow button (**Undo**) brings back what was there before.
+
+T3. If there is a yellow **Fill in** line under the text, click each word in it and type your own detail. Click in the text and try the buttons **Name**, **Company** and **My name**.
+   - [ ] Clicking a yellow word selects that gap in the text.
+   - [ ] Each button puts its field where your cursor was.
+
+T4. Click **Save**. Then try **...**, **Copy**, and **...**, **Delete** on the copy.
+   - [ ] The copy appears and is gone again after you confirm.
+
+T5. In **Leads**, tick your test leads and click **Write email**.
+   - [ ] The title says how many leads. At the top: **AI writes all**, your templates, **New**. An orange dot means: still has gaps.
+
+T6. Click **Introduction**.
+   - [ ] **Write emails** stays grey while there are gaps.
+
+T7. Click your own template and use the arrows at the right to look at each lead.
+   - [ ] The name and the company of each lead are in the right place.
+   - [ ] Without a name it says just **Hi,**. Without a company it says **No company: AI rewords**.
+
+T8. Change one word in the text.
+   - [ ] **Save template** appears. Without clicking it, the change counts only this time.
+
+T9. Click **Write ... emails**, wait about a minute, then open **Approvals**.
+   - [ ] One email for each lead. **Used** shows the name of your template.
+   - [ ] Everything except the personal line (and a sentence with a missing name or company) is **word for word** your text.
+   - [ ] The personal line is true and fits that person. **Please report** anything invented.
+   - [ ] No `{...}` or `[...]` is left in any email.
+   - [ ] You can **Edit** each one, or tick several and click **Approve selected**. Nothing was sent before that.
+
+T10. Open a lead without an email and click **Write email** there.
+   - [ ] The same window opens for this one lead.
+
+T11. In **Leads** click **New email**. Type a test address in **To**.
+   - [ ] On the right, **Templates** is in the upper half and the **AI** chat in the lower half.
+
+T12. Click a template that still has gaps, for example **Special offer**.
+   - [ ] It gets a check mark, and the AI asks in the chat for what it doesn't know (your offer, the price, the person's name).
+   - [ ] Nothing is written into the email yet.
+
+T13. Answer in the chat, for example `Anna, North Bakery. 20 percent off until 31 May, 49 euro`.
+   - [ ] Subject and text are filled in with your answers, and the rest is the template's text. No `{...}` or `[...]` is left.
+   - [ ] **Please report** a name, price or fact you never gave.
+   - [ ] **Undo** brings back what was there before. You can go on asking, for example `make it shorter`.
+   - [ ] Nothing is sent until you click **Send**.
 
 ---
 
@@ -115,7 +191,7 @@ Write down the daily limit you see (the number after "of"): ______. You need it 
     - [ ] Under **Emails** there are two cards marked **First email**.
     - [ ] Each card shows **To**, **From**, **Subject**, the text, and **Approve**, **Edit**, **Rewrite**, **Send time**, **Skip**.
 17. Read the card for **address A**.
-    - **Pass:** short and polite, ends with one easy question, signed with the name you typed in step 7, no gaps like `[Name]`.
+    - **Pass:** short and polite, ends with one easy question, signed with the name from step 8, no gaps like `[Name]`.
     - **Please report:** it invents facts (results, prices, clients, things about the person you never wrote).
     - It may say **Written without anything from your knowledge: check the facts.** That is a reminder, not an error.
 18. On card A click **Send time**, choose **Later**, pick a time **one hour from now**, and click **Set time**.
@@ -180,7 +256,7 @@ Write down the daily limit you see (the number after "of"): ______. You need it 
 34. Click **Settings** and find **Meetings** inside the **Email** box.
     - [ ] Three choices: **Ask me** (chosen), **Booking link**, **My calendar**.
 35. Click **My calendar** (only to look). With a Gmail mailbox, choose your address under **Calendar of**.
-    - [ ] It says **Not available yet**, and there is no **Sign in** button.
+    - [ ] With a mailbox connected through the Google page, no warning is shown. With an app password it says **Sign in again to use the calendar**.
     - (With Yahoo, Zoho or your own server it says **Needs a Gmail or Outlook mailbox** instead. Do not click **Connect**.)
     - Click **Discard**.
 
@@ -300,7 +376,7 @@ If there was no **Ready** row, skip steps 51 to 55 and note it in your report.
 ## Normal limits (not faults)
 
 - Agents work **only while GrowMos is running** on this PC. PC off or app quit: nothing is read, written or sent.
-- A first email is written only when its send time is **less than 24 hours away**.
+- A first email is written **only when you click Write email** (in the list, or inside a lead). It still waits for your approval.
 - If nobody replies, GrowMos writes a follow-up after 3 days and another 2 days later. **Each one waits for your approval.**
 - If a lead writes while your approved email is still waiting, it comes back for you to check.
 - A meeting email that was not sent before the meeting started comes back to you (**The meeting time has passed. Check it before sending.**).
@@ -319,8 +395,8 @@ If there was no **Ready** row, skip steps 51 to 55 and note it in your report.
 
 ## What is NOT in this version yet
 
+- Using a template from the **Chat** tab (only in **Write email** and **New email**), and templates for replies or follow-ups
 - Outlook, Hotmail and Microsoft 365 mailboxes
-- "Sign in with Google" (you use an app password)
 - Booking in your Google or Outlook calendar
 - WhatsApp or Telegram
 - Sending while the PC is off

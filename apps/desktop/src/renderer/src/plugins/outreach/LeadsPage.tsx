@@ -24,19 +24,21 @@ import {
   Play20Regular,
   Prohibited20Regular,
   Search20Regular,
+  Sparkle20Regular,
 } from "@fluentui/react-icons";
 import type { EmailDraft, Lead, LeadFilter, LeadImportPreview, LeadStatus, MailAccount, MeetingChange, OutreachNumbers } from "@growmos/shared";
 import { useCallback, useEffect, useState } from "react";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { errorText, useNotify } from "../../components/notify";
 import { ComposeDialog } from "./ComposeDialog";
-import { openConnect } from "./connect";
 import { FindLeadsDialog } from "./FindLeadsDialog";
 import { showFinder, useFinderView } from "./finderNav";
 import { FinderStrip, SearchList, SearchResults, useSearches } from "./FinderViews";
 import { ImportDialog } from "./ImportDialog";
 import { LeadDrawer } from "./LeadDrawer";
+import { StatusStrip } from "./StatusStrip";
 import { LEAD_STATUS, LeadStatusChip } from "./ui";
+import { canWriteFirst, WriteEmailWindow } from "./WriteEmailWindow";
 import { ignoreRepeatClick } from "../../components/plugins";
 import { pingWaiting } from "../../components/waiting";
 import { timeAgo } from "../../time";
@@ -59,16 +61,6 @@ const FILTERS: { id: Filter; label: string }[] = [
 const useStyles = makeStyles({
   hidden: { position: "absolute", width: "1px", height: "1px", overflow: "hidden", clipPath: "inset(50%)", margin: 0 },
   page: { display: "flex", flexDirection: "column", gap: "14px", maxWidth: "1200px" },
-  strip: {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
-    flexWrap: "wrap",
-    padding: "6px 12px",
-    background: "#fdf3e9",
-    color: "#6b2f05",
-    borderRadius: tokens.borderRadiusLarge,
-  },
   tiles: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "12px" },
   tile: {
     display: "flex",
@@ -144,9 +136,10 @@ function next(lead: Lead, queued: Map<string, EmailDraft>, notices: Map<string, 
   const copy = notices.get(lead.id);
   if (copy) return copy.status === "failed" ? "Copy not sent" : copy.status === "unknown" ? "Check mailbox" : "Email waiting";
   if (lead.writing === "writing") return "Writing...";
+  if (lead.writing === "waiting") return "Waiting to write";
   if (lead.writing === "failed") return "Couldn't write";
   if (lead.meetingAt && isFuture(lead.meetingAt)) return `Meeting ${formatWhen(lead.meetingAt)}`;
-  if (lead.status === "scheduled" && isFuture(lead.sendAt)) return `From ${formatWhen(lead.sendAt)}`;
+  if (lead.status === "scheduled") return "No email yet";
   return "";
 }
 
@@ -174,6 +167,7 @@ export function LeadsPage({ toasterId, openSettings }: { toasterId: string; open
   const latest = useLatest();
   const [failed, setFailed] = useState("");
   const [finding, setFinding] = useState(false);
+  const [writing, setWriting] = useState<Lead[] | null>(null);
   const view = useFinderView();
   const searches = useSearches();
 
@@ -290,20 +284,7 @@ export function LeadsPage({ toasterId, openSettings }: { toasterId: string; open
     }
   };
 
-  // Only the most important problem.
-  const strip = !numbers.active
-    ? {
-        text: "Outreach is off",
-        action: "Turn on",
-        run: () => window.growmos.plugins.enable("outreach").catch((err: unknown) => notify(errorText(err), "error")),
-      }
-    : numbers.paused
-      ? { text: numbers.paused, action: "AI settings", run: openSettings }
-      : !accounts.some((a) => a.status === "ok")
-        ? accounts.length
-          ? { text: "Mailbox needs reconnecting", action: "Reconnect", run: () => openConnect(accounts[0]) }
-          : { text: "No mailbox connected", action: "Connect", run: () => openConnect() }
-        : null;
+  const write = () => (selected.some(canWriteFirst) ? setWriting(selected) : notify("Nothing to write", "warning"));
 
   const tiles: { label: string; value: number; go?: Filter }[] = [
     { label: "Leads", value: numbers.leads, go: "all" },
@@ -341,14 +322,7 @@ export function LeadsPage({ toasterId, openSettings }: { toasterId: string; open
         {numbers.leads > 0 && buttons}
       </div>
 
-      {strip && (
-        <div className={s.strip} role="status">
-          <span className={o.grow}>{strip.text}</span>
-          <Button size="small" onClick={() => void strip.run()}>
-            {strip.action}
-          </Button>
-        </div>
-      )}
+      <StatusStrip active={numbers.active} paused={numbers.paused} accounts={accounts} toasterId={toasterId} />
 
       <ErrorBoundary>
         <FinderStrip searches={searches} toasterId={toasterId} />
@@ -405,6 +379,9 @@ export function LeadsPage({ toasterId, openSettings }: { toasterId: string; open
             {selected.length > 0 && (
               <div className={o.row} onClickCapture={ignoreRepeatClick}>
                 <span className={o.muted}>{`${selected.length} selected`}</span>
+                <Button size="small" appearance="primary" icon={<Sparkle20Regular />} onClick={write}>
+                  Write email
+                </Button>
                 <Button size="small" icon={<Prohibited20Regular />} onClick={() => void act("stop")}>
                   Stop
                 </Button>
@@ -502,6 +479,18 @@ export function LeadsPage({ toasterId, openSettings }: { toasterId: string; open
       {find}
       {adding && <ComposeDialog toasterId={toasterId} onClose={() => setAdding(false)} />}
       {importing && <ImportDialog key={importing.token} preview={importing} onClose={() => setImporting(null)} />}
+      {writing && (
+        <WriteEmailWindow
+          leads={writing}
+          toasterId={toasterId}
+          onClose={() => setWriting(null)}
+          onDone={() => {
+            setWriting(null);
+            setPicked(new Set());
+            load();
+          }}
+        />
+      )}
       <LeadDrawer leadId={open} toasterId={toasterId} onClose={() => setOpen(null)} />
     </div>
   );

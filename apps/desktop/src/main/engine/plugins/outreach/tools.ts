@@ -202,7 +202,7 @@ export function outreachTools(o: OutreachService, now: () => Date = () => new Da
     if (!added) throw new UserError(`No leads were added.${skipped || " Tick at least one."}`);
     const moment = parseWhen(str(args.send_at, 40));
     const past = moment && moment.getTime() < now().getTime() - 5 * 60_000 ? ` ${PAST}` : "";
-    return { result: `Added ${plural(added)}.${skipped}${past}`, partly: problems.length > 0 };
+    return { result: `Added ${plural(added)}. No email is written until the owner asks.${skipped}${past}`, partly: problems.length > 0 };
   }
 
   // ── Find new leads on the web ─────────────────────────────────────────
@@ -657,7 +657,7 @@ export function outreachTools(o: OutreachService, now: () => Date = () => new Da
       name: "propose_add_leads",
       label: "Add leads",
       kind: "propose",
-      description: "Propose adding new leads. The owner gets a card to edit and approve; nothing happens before that.",
+      description: "Propose adding new leads. The owner gets a card to edit and approve; nothing happens before that. No email is written for them by itself.",
       inputSchema: z.object({
         leads: z
           .array(

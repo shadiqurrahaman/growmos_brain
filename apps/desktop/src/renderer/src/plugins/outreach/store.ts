@@ -122,6 +122,8 @@ export const addResults = keyed<import("@growmos/shared").LeadAddResult>();
 export type ComposeLine = import("@growmos/shared").ComposeMessage & {
   email?: { subject: string; body: string };
   before?: { subject: string; body: string };
+  /** The owner's own words in it, when it is not all of them (choosing a template writes a line by itself). */
+  note?: string;
 };
 
 /** The "New email" window: kept until Send, Save draft or Discard. `session` tells a late AI answer it is too old. */
@@ -139,6 +141,8 @@ export type Compose = {
   ask: string;
   writing: boolean;
   chatError: string;
+  /** The chosen template, as it was then. */
+  template?: import("@growmos/shared").EmailTemplate;
 };
 export const composing = keyed<Compose>();
 

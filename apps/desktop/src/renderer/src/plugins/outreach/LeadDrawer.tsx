@@ -24,6 +24,7 @@ import { LeadMeetings, meetingDraftIds, openChanges } from "./LeadMeetings";
 import { changeKey } from "./MeetingCard";
 import { dirtyIds, dismissedMeetings, drafts, isDirty, leadForms, type LeadForm } from "./store";
 import { INTENT_LABEL, LEAD_STATUS, LeadStatusChip, useOutreachLoad } from "./ui";
+import { canWriteFirst, WriteEmailWindow } from "./WriteEmailWindow";
 import { formatWhen, toLocalInput } from "../../time";
 import { halfTyped, hashOf, openWeb, useLatest } from "../../components/shared";
 import { useCardStyles } from "../../components/cardStyles";
@@ -86,6 +87,7 @@ function Content({ leadId, toasterId, onClose }: { leadId: string; toasterId: st
   const form = leadForms.useOne(leadId);
   const setForm = (next: LeadForm | undefined) => leadForms.set(leadId, next);
   const [busy, setBusy] = useState(false);
+  const [writing, setWriting] = useState(false);
   const time = useRef<HTMLInputElement | null>(null);
   const latest = useLatest();
   drafts.useSelect(dirtyIds);
@@ -136,8 +138,10 @@ function Content({ leadId, toasterId, onClose }: { leadId: string; toasterId: st
   const last = lead?.drafts[lead.drafts.length - 1];
   const stopped = lead?.status === "stopped";
   const closed = stopped || lead?.status === "not_interested" || lead?.blocked;
+  // Nobody is emailed by themselves: the first email is written when asked for here or in the list.
+  const neverEmailed = lead?.status === "scheduled" && !last && lead.writing === null;
   const writeAgain =
-    !!lead && !closed && !open.length && lead.writing !== "writing" && (lead.writing === "failed" || last?.status === "skipped");
+    !!lead && !closed && !open.length && lead.writing !== "writing" && lead.writing !== "waiting" && (neverEmailed || lead.writing === "failed" || last?.status === "skipped");
 
   const save = () =>
     run(async () => {
@@ -175,6 +179,7 @@ function Content({ leadId, toasterId, onClose }: { leadId: string; toasterId: st
                   Do not contact
                 </Badge>
               )}
+              {lead.writing === "waiting" && !open.length && <span className={s.muted}>Waiting to write</span>}
               {lead.writing === "writing" && (
                 <span className={s.row} role="status">
                   <Spinner size="tiny" /> Writing...
@@ -212,9 +217,10 @@ function Content({ leadId, toasterId, onClose }: { leadId: string; toasterId: st
                 <Button
                   icon={<Sparkle20Regular />}
                   disabled={busy}
-                  onClick={() => void run(() => window.growmos.outreach.writeAgain(lead.id))}
+                  // A first email: choose a template, or let the AI write all of it.
+                  onClick={() => (canWriteFirst(lead) && !lead.messages.length ? setWriting(true) : void run(() => window.growmos.outreach.writeAgain(lead.id)))}
                 >
-                  Write again
+                  {neverEmailed ? "Write email" : "Write again"}
                 </Button>
               </div>
             )}
@@ -323,6 +329,17 @@ function Content({ leadId, toasterId, onClose }: { leadId: string; toasterId: st
               </div>
             )}
           </div>
+        )}
+        {writing && lead && (
+          <WriteEmailWindow
+            leads={[lead]}
+            toasterId={toasterId}
+            onClose={() => setWriting(false)}
+            onDone={() => {
+              setWriting(false);
+              load();
+            }}
+          />
         )}
       </DrawerBody>
     </>

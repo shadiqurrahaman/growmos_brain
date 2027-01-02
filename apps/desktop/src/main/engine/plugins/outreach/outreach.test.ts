@@ -741,7 +741,7 @@ describe("import", () => {
     ]);
     expect(outreach.leads.list().total).toBe(1);
     const result = outreach.imports.commit(preview.token, [2, 3, 8]);
-    expect(result).toEqual({ added: 2, skipped: [{ row: 3, reason: "Not a valid email address" }] });
+    expect(result).toEqual({ added: 2, emails: 0, skipped: [{ row: 3, reason: "Not a valid email address" }] });
     expect(() => outreach.imports.commit(preview.token, [2])).toThrow("Choose the file again.");
     const added = outreach.leads.list({ query: "new@" }).leads[0];
     expect(added).toMatchObject({ email: "new@example.test", company: "Co", createdBy: "import", accountEmail: "me@acme.test", sendAt: clock.toISOString() });
@@ -759,6 +759,55 @@ describe("import", () => {
     const preview = await outreach.imports.preview(file);
     expect(preview.rows.map((r) => r.sendAt)).toEqual([new Date(2026, 2, 5, 14, 30).toISOString(), new Date(2026, 2, 6, 9, 15).toISOString()]);
     expect(preview.rows.map((r) => r.problem)).toEqual([null, null]);
+  });
+
+  it("takes the first email from the file as it is: for approval, editable, and never rewritten by the AI", async () => {
+    await connect();
+    agentId();
+    const body = "Hi Ann,\n\nI saw your bakery.  Two spaces stay.\n\nSam";
+    const preview = await outreach.imports.preview(
+      write("mails.xlsx", xlsx([
+        ["to", "name", "Subject", "First Mail", "description"],
+        ["ann@example.test", "Ann", "Your bakery", body, ""],
+        ["bo@example.test", "Bo", "", "Hello Bo", "Florist"],
+        ["cy@example.test", "Cy", "Only a subject", "", "Baker"],
+        ["di@example.test", "Di", "Long", "x".repeat(20_001), ""],
+        ["ed@example.test", "Ed", "", "", ""],
+      ])),
+    );
+    expect(preview.warnings).toEqual(["A subject without an email text is not used"]);
+    expect(preview.rows[0]).toMatchObject({ subject: "Your bakery", body, problem: null });
+    expect(preview.rows.map((r) => r.problem)).toEqual([null, null, null, "The email is too long (at most 20,000 characters)", "The description is empty"]);
+    // Bo's email has no subject: asked for, and nothing is added before.
+    expect(() => outreach.imports.commit(preview.token, [2, 3, 4])).toThrow("Enter a subject");
+    expect(outreach.leads.list().total).toBe(0);
+    expect(outreach.imports.commit(preview.token, [2, 3, 4], "Hello from Sam")).toEqual({ added: 3, emails: 2, skipped: [] });
+    const all = outreach.drafts.list();
+    const of = (to: string) => all.find((d) => d.to === to);
+    expect(of("ann@example.test")).toMatchObject({ kind: "first", status: "pending", subject: "Your bakery", body });
+    expect(of("bo@example.test")).toMatchObject({ subject: "Hello from Sam", body: "Hello Bo" });
+    expect(of("cy@example.test")).toBeUndefined();
+    // Asking the AI for emails leaves the owner's own text alone.
+    const before = prompts.length;
+    expect(outreach.writer.writeFirst(outreach.leads.list().leads.filter((l) => l.email !== "cy@example.test").map((l) => l.id))).toBe(0);
+    await outreach.writer.tick();
+    expect(prompts.length).toBe(before);
+    await tick();
+    expect(box.sent).toEqual([]);
+    const ann = of("ann@example.test")!;
+    const edited = outreach.drafts.update({ id: ann.id, revision: ann.revision, body: "Changed by me" });
+    expect(edited).toMatchObject({ body: "Changed by me", subject: "Your bakery", status: "pending" });
+  });
+
+  it("needs no description column when the emails are in the file, and undoes a lead whose email can't be kept", async () => {
+    await connect();
+    const preview = await outreach.imports.preview(write("m.csv", "to,subject,email body\na@example.test,Hi,Hello A\nb@example.test,Hi,Hello B\n"));
+    expect(preview.warnings).toEqual([]);
+    db.exec("CREATE TRIGGER boom BEFORE INSERT ON email_drafts WHEN NEW.to_email = 'b@example.test' BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    expect(() => outreach.imports.commit(preview.token, [2, 3])).toThrow("boom");
+    expect([outreach.leads.list().total, outreach.drafts.list().length]).toEqual([0, 0]);
+    db.exec("DROP TRIGGER boom");
+    expect(outreach.imports.commit(preview.token, [2, 3])).toMatchObject({ added: 2, emails: 2 });
   });
 
   it("refuses the wrong file, missing columns, too big and too many rows", async () => {
@@ -805,7 +854,7 @@ describe("tools and cards", () => {
       leads: [{ key: "0", include: true, cells: { name: "Bo Peep", email: "bo@example.test" } }],
       send_at: "2026-01-20T10:00",
     });
-    expect(done).toMatchObject({ status: "done", result: "Added 1 lead." });
+    expect(done).toMatchObject({ status: "done", result: "Added 1 lead. No email is written until the owner asks." });
     expect(() => actions.approve(card.id)).toThrow("already handled");
     expect(() => actions.reject(card.id)).toThrow("already handled");
     expect(outreach.leads.list().leads).toMatchObject([{ name: "Bo Peep", createdBy: "agent", sendAt: new Date(2026, 0, 20, 10).toISOString() }]);
@@ -841,7 +890,7 @@ describe("tools and cards", () => {
     expect(outreach.leads.list().total).toBe(1);
     // A card that says it is a repeat adds it again only when the owner ticks it.
     const three = await cardFor(agentChat(), "propose_add_leads", addInput("bo@example.test"));
-    expect(actions.approve(three.id, { leads: [{ key: "0", include: true }] }).result).toBe("Added 1 lead.");
+    expect(actions.approve(three.id, { leads: [{ key: "0", include: true }] }).result).toBe("Added 1 lead. No email is written until the owner asks.");
   });
 
   it("drafts, moves, stops and resumes only through cards", async () => {
@@ -920,7 +969,7 @@ describe("tools and cards", () => {
     expect(outreach.teamRecord()).toBe("");
     const d = draft();
     await say(master.info().chatId, "how is outreach going?");
-    expect(prompts.at(-1)).toContain("Leads: 1 (1 scheduled).");
+    expect(prompts.at(-1)).toContain("Leads: 1 (1 not emailed yet).");
     expect(prompts.at(-1)).toContain("Emails waiting for the owner's approval: 1.");
     approve(d);
     await tick();
@@ -1008,7 +1057,7 @@ describe("times and mailboxes on a card", () => {
     expect(value(c, "from_account")).toBe("sales@acme.test");
     expect(() => actions.approve(c.id)).toThrow("isn't connected");
     expect(() => actions.approve(c.id)).toThrow("isn't connected");
-    expect(actions.approve(c.id, { from_account: "" })).toMatchObject({ status: "done", result: "Added 1 lead." });
+    expect(actions.approve(c.id, { from_account: "" })).toMatchObject({ status: "done", result: "Added 1 lead. No email is written until the owner asks." });
   });
 });
 
@@ -1262,7 +1311,7 @@ describe("importing safely", () => {
     expect(() => outreach.imports.commit(preview.token, [2, 3])).toThrow("boom");
     expect([outreach.leads.list().total, changes, written.length]).toEqual([0, 0, 0]);
     db.exec("DROP TRIGGER boom");
-    expect(outreach.imports.commit(preview.token, [2, 3])).toEqual({ added: 2, skipped: [] });
+    expect(outreach.imports.commit(preview.token, [2, 3])).toEqual({ added: 2, emails: 0, skipped: [] });
     expect([changes, written.length]).toEqual([1, 2]);
   });
 

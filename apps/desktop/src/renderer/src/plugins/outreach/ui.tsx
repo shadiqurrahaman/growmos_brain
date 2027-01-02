@@ -5,7 +5,7 @@ import { useEffect } from "react";
 export const KIND_LABEL: Record<DraftKind, string> = { first: "First email", reply: "Reply", followup: "Follow-up", meeting: "Meeting" };
 
 export const LEAD_STATUS: Record<LeadStatus, { label: string; color: BadgeProps["color"] }> = {
-  scheduled: { label: "Scheduled", color: "informative" },
+  scheduled: { label: "New", color: "informative" },
   sending: { label: "Sending", color: "brand" },
   sent: { label: "Contacted", color: "brand" },
   replied: { label: "Replied", color: "success" },

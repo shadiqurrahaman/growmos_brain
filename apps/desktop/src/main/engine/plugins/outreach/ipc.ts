@@ -47,7 +47,7 @@ export function registerOutreachIpc(ipc: PluginIpc, outreach: OutreachService, b
     const file = await pickLeadFile();
     return file ? outreach.imports.preview(file) : null;
   });
-  handle("leads:importCommit", (token, rows) => outreach.imports.commit(token, rows));
+  handle("leads:importCommit", (token, rows, subject) => outreach.imports.commit(token, rows, subject));
 
   handle("finder:options", () => outreach.finder.options());
   handle("finder:start", (input) => outreach.finder.start(input));
@@ -59,6 +59,7 @@ export function registerOutreachIpc(ipc: PluginIpc, outreach: OutreachService, b
   handle("finder:restore", (searchId, candidateIds) => outreach.finder.restore(searchId, candidateIds));
 
   handle("outreach:numbers", () => outreach.numbers());
+  handle("outreach:dashboard", (range) => outreach.dashboard.read(range));
   handle("outreach:drafts", (filter) => outreach.drafts.list(filter));
   handle("outreach:createDraft", (input) => outreach.drafts.create({ leadId: input?.leadId, subject: input?.subject, body: input?.body }));
   handle("outreach:updateDraft", (input) => outreach.drafts.update(input));
@@ -72,6 +73,11 @@ export function registerOutreachIpc(ipc: PluginIpc, outreach: OutreachService, b
   handle("outreach:rewrite", (id, revision, instruction) => outreach.writer.rewrite(id, revision, instruction));
   handle("outreach:composeHelp", (input) => outreach.writer.composeHelp(input));
   handle("outreach:compose", (input) => outreach.drafts.compose(input));
+  handle("outreach:writeFirst", (leadIds, template) => outreach.writer.writeFirst(leadIds, template));
+  handle("outreach:templates", () => outreach.templates.list());
+  handle("outreach:saveTemplate", (input) => outreach.templates.save(input));
+  handle("outreach:deleteTemplate", (id) => outreach.templates.remove(id));
+  handle("outreach:templateHelp", (input) => outreach.writer.templateHelp(input));
   handle("outreach:writeAgain", (leadId) => outreach.writer.writeAgain(leadId));
   handle("outreach:settings", () => outreach.writer.settings());
   handle("outreach:setSettings", (settings) => outreach.writer.setSettings(settings));
@@ -89,7 +95,11 @@ export function registerOutreachIpc(ipc: PluginIpc, outreach: OutreachService, b
   handle("mail:test", (id) => outreach.accounts.test(id));
   handle("mail:signInOptions", () => outreach.accounts.signInOptions());
   handle("mail:signIn", (input) =>
-    outreach.accounts.signIn(input, (code) => ipc.emit("mail:signInCode", code)),
+    outreach.accounts.signIn(
+      input,
+      (code) => ipc.emit("mail:signInCode", code),
+      (url) => ipc.emit("mail:signInLink", url),
+    ),
   );
   handle("mail:cancelSignIn", () => outreach.accounts.cancelSignIn());
   handle("mail:setSenderName", (id, name) => outreach.accounts.setSenderName(id, name));

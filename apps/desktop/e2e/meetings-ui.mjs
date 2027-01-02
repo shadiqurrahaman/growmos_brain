@@ -181,7 +181,7 @@ try {
     await press(form, "Sign in");
     const connect = dialog("Connect Gmail");
     assert.equal(await connect.getByLabel("App password").count(), 0);
-    await press(connect, "Sign in with Google");
+    await press(connect, "Continue with Gmail");
     await connect.waitFor({ state: "detached" });
     const accounts = await g(() => window.growmos.mail.accounts());
     assert.deepEqual(accounts.map((a) => [a.id, a.calendar]), [[id, true]]);

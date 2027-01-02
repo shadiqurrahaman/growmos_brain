@@ -8,6 +8,7 @@ import type { OutreachApi } from "./plugins/outreach";
 
 // The types of each plugin live in their own file.
 export * from "./plugins/outreach";
+export * from "./plugins/emailTemplates";
 
 export type KbTableKind = "shared" | "agent";
 

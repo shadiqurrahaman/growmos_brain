@@ -45,7 +45,7 @@ export type MailProviderFactory = (account: MailAccountConfig) => MailProvider;
 
 /** "Sign in with ...". Missing (test runs, a build without client ids) = only the app password is offered. */
 export type SignIns = {
-  google?: { available(): boolean; signIn(options: { signal: AbortSignal; calendar?: boolean; loginHint?: string }): Promise<TokenSet> };
+  google?: { available(): boolean; signIn(options: { signal: AbortSignal; calendar?: boolean; loginHint?: string; onUrl?: (url: string) => void }): Promise<TokenSet> };
   microsoft?: { available(): boolean; start(options: { signal: AbortSignal; calendar?: boolean }): Promise<DeviceSignIn> };
 };
 
@@ -292,8 +292,11 @@ export class MailAccounts {
     return { google: Boolean(this.signIns.google?.available()), microsoft: Boolean(this.signIns.microsoft?.available()) };
   }
 
-  /** Sign in with Google or Microsoft, then save the mailbox the sign-in belongs to. One sign-in at a time. */
-  async signIn(input: MailSignInInput, onCode: (code: MailSignInCode) => void): Promise<MailAccount> {
+  /**
+   * Sign in with Google or Microsoft, then save the mailbox the sign-in belongs to. One sign-in at a time.
+   * `onCode`: Microsoft's code to type; `onLink`: the address of Google's page.
+   */
+  async signIn(input: MailSignInInput, onCode: (code: MailSignInCode) => void, onLink?: (url: string) => void): Promise<MailAccount> {
     const provider = input?.provider;
     if (provider !== "gmail" && provider !== "outlook") throw new UserError("Choose Google or Microsoft.");
     const options = this.signInOptions();
@@ -312,7 +315,7 @@ export class MailAccounts {
     const calendar = input.calendar === true || (same.length > 0 && same.every((r) => this.hasCalendar(r)));
     try {
       let tokens: TokenSet;
-      if (provider === "gmail") tokens = await this.signIns.google!.signIn({ signal, calendar, loginHint: again?.email });
+      if (provider === "gmail") tokens = await this.signIns.google!.signIn({ signal, calendar, loginHint: again?.email, onUrl: onLink });
       else {
         const device = await this.signIns.microsoft!.start({ signal, calendar });
         cancelled();
@@ -329,8 +332,11 @@ export class MailAccounts {
         saveTokens: async (next) => void (tokens = next),
       });
       let email: string;
+      let name = input.senderName;
       try {
         email = cleanEmail(await mailbox.test());
+        // A new mailbox starts with the name it already sends with; a name chosen here is never replaced.
+        if (!senderName(name) && !this.rows().find((r) => r.email === email)?.sender_name) name = await mailbox.ownName?.().catch(() => "");
       } finally {
         await mailbox.close().catch(() => {});
       }
@@ -341,7 +347,7 @@ export class MailAccounts {
       if (known && this.hasCalendar(known) && !hasCalendarScope(auth, tokens.scope)) {
         throw new UserError("This mailbox is used for your calendar. Use Reconnect.");
       }
-      return await this.save({ provider, email }, auth, JSON.stringify(tokens), input.senderName);
+      return await this.save({ provider, email }, auth, JSON.stringify(tokens), name);
     } finally {
       if (this.signingIn === controller) this.signingIn = null;
     }

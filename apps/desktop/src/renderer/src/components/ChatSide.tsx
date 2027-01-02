@@ -13,6 +13,9 @@ const useStyles = makeStyles({
     background: "#faf9f8",
     borderLeft: `1px solid ${tokens.colorNeutralStroke2}`,
   },
+  /** Half each. */
+  half: { flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column" },
+  above: { borderBottom: `1px solid ${tokens.colorNeutralStroke2}` },
   head: { padding: "14px 14px 8px", fontWeight: 600 },
   log: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px", padding: "0 14px 8px" },
   empty: { margin: "auto 0", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "8px" },
@@ -49,6 +52,7 @@ export function ChatSide({
   busy,
   inputLabel,
   autoFocus,
+  above,
 }: {
   title: string;
   hint: string;
@@ -66,6 +70,8 @@ export function ChatSide({
   busy: boolean;
   inputLabel: string;
   autoFocus?: boolean;
+  /** Takes the upper half, the chat the lower one. */
+  above?: ReactNode;
 }) {
   const s = useCardStyles();
   const c = useStyles();
@@ -78,58 +84,61 @@ export function ChatSide({
 
   return (
     <aside className={c.side} aria-label={title}>
-      <div className={c.head}>{title}</div>
-      <div className={c.log} role="log" aria-label={`${title} chat`}>
-        {!lines.length && (
-          <div className={c.empty}>
-            <span className={s.muted}>{hint}</span>
-            {chips.map((chip) => (
-              <Button
-                key={chip.label}
-                size="small"
-                shape="circular"
-                disabled={disabled}
-                onClick={() => {
-                  onChange(chip.text);
-                  input.current?.focus();
-                }}
-              >
-                {chip.label}
-              </Button>
-            ))}
-          </div>
-        )}
-        {lines.map((l, i) => (
-          <div key={i} className={mergeClasses(c.line, l.from === "you" ? c.you : c.ai)}>
-            <span>{l.text}</span>
-            {l.extra}
-          </div>
-        ))}
-        {working && <Spinner size="tiny" label={working} />}
-        {error && (
-          <span className={s.error} role="alert">
-            {error}
-          </span>
-        )}
-        <div ref={end} />
-      </div>
-      <div className={c.foot}>
-        <Textarea
-          className={c.input}
-          textarea={{ ref: input, rows: 2, autoFocus }}
-          aria-label={inputLabel}
-          placeholder={inputLabel}
-          maxLength={4000}
-          value={value}
-          disabled={disabled}
-          onChange={(_, d) => onChange(d.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            onSend();
-          }}
-        />
-        <Button appearance="primary" aria-label="Ask" icon={<Send20Regular />} disabled={disabled || busy || !value.trim()} onClick={onSend} />
+      {above && <div className={mergeClasses(c.half, c.above)}>{above}</div>}
+      <div className={c.half}>
+        <div className={c.head}>{title}</div>
+        <div className={c.log} role="log" aria-label={`${title} chat`}>
+          {!lines.length && (
+            <div className={c.empty}>
+              <span className={s.muted}>{hint}</span>
+              {chips.map((chip) => (
+                <Button
+                  key={chip.label}
+                  size="small"
+                  shape="circular"
+                  disabled={disabled}
+                  onClick={() => {
+                    onChange(chip.text);
+                    input.current?.focus();
+                  }}
+                >
+                  {chip.label}
+                </Button>
+              ))}
+            </div>
+          )}
+          {lines.map((l, i) => (
+            <div key={i} className={mergeClasses(c.line, l.from === "you" ? c.you : c.ai)}>
+              <span>{l.text}</span>
+              {l.extra}
+            </div>
+          ))}
+          {working && <Spinner size="tiny" label={working} />}
+          {error && (
+            <span className={s.error} role="alert">
+              {error}
+            </span>
+          )}
+          <div ref={end} />
+        </div>
+        <div className={c.foot}>
+          <Textarea
+            className={c.input}
+            textarea={{ ref: input, rows: 2, autoFocus }}
+            aria-label={inputLabel}
+            placeholder={inputLabel}
+            maxLength={4000}
+            value={value}
+            disabled={disabled}
+            onChange={(_, d) => onChange(d.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              onSend();
+            }}
+          />
+          <Button appearance="primary" aria-label="Ask" icon={<Send20Regular />} disabled={disabled || busy || !value.trim()} onClick={onSend} />
+        </div>
       </div>
     </aside>
   );

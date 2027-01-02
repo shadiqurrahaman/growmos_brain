@@ -151,7 +151,14 @@ export class Drafts {
   }
 
   /** A new email waiting for approval. The kind follows from the conversation unless given. */
-  create(input: {
+  create(input: Parameters<Drafts["insert"]>[0]): EmailDraft {
+    const id = this.insert(input);
+    this.ctx.changed();
+    return this.get(id)!;
+  }
+
+  /** Stores the email and tells nobody: for a caller that adds several in one transaction. */
+  insert(input: {
     leadId: string;
     body: string;
     subject?: string;
@@ -161,7 +168,7 @@ export class Drafts {
     incomingMessageId?: string;
     /** Set when the AI wrote it. */
     ai?: { sources: string[]; tokensIn: number; tokensOut: number };
-  }): EmailDraft {
+  }): string {
     const lead = this.leads.require(input.leadId);
     const kind: DraftKind = input.kind ?? (!lead.last_outbound_at ? "first" : this.leads.answered(lead.id) ? "reply" : "followup");
     const problem = leadProblem(this.ctx.db, lead, kind);
@@ -192,8 +199,7 @@ export class Drafts {
         id, lead.id, kind, lead.email, lead.name, subject, body, JSON.stringify(attachments), lead.account_id, sendAt, input.incomingMessageId ?? null, at, at,
         input.ai ? 1 : 0, input.ai ? JSON.stringify(input.ai.sources) : null, input.ai?.tokensIn ?? 0, input.ai?.tokensOut ?? 0,
       );
-    this.ctx.changed();
-    return this.get(id)!;
+    return id;
   }
 
   /**

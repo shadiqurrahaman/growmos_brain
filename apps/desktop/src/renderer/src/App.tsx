@@ -21,6 +21,7 @@ import { NewAgentDialog } from "./components/NewAgentDialog";
 import {
   onOpenAgentPage,
   onOpenGeneralSettings,
+  onOpenApprovals,
   onOpenPlugin,
   onOpenPluginSetup,
   openPlugin,
@@ -173,6 +174,7 @@ export function App() {
     [],
   );
   useEffect(() => onOpenGeneralSettings(() => setPage("settings")), []);
+  useEffect(() => onOpenApprovals(() => setPage("approvals")), []);
   const [agentId, setAgentId] = useState<string | null>(null);
   // Tasks page: which filter chip to start on, and an optional agent to limit it to.
   const [taskFilter, setTaskFilter] = useState("all");

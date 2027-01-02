@@ -7,6 +7,8 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Field,
+  Input,
   makeStyles,
   Spinner,
   tokens,
@@ -16,6 +18,7 @@ import type { LeadImportPreview, LeadImportResult } from "@growmos/shared";
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../components/notify";
 import { ignoreRepeatClick } from "../../components/plugins";
+import { pingWaiting } from "../../components/waiting";
 import { formatWhen } from "../../time";
 import { useCardStyles } from "../../components/cardStyles";
 
@@ -39,6 +42,7 @@ const useStyles = makeStyles({
     WebkitBoxOrient: "vertical",
     overflow: "hidden",
   } as never,
+  subject: { fontWeight: 600 },
 });
 
 /** Preview with a tick per row; rows with a problem stay off, repeats start off. */
@@ -56,13 +60,20 @@ export function ImportDialog({ preview, onClose }: { preview: LeadImportPreview;
   const pages = Math.ceil(preview.rows.length / PER_PAGE);
   const times = preview.rows.some((r) => r.sendAt);
   const froms = preview.rows.some((r) => r.from);
+  const about = preview.rows.some((r) => r.description);
+  const emails = preview.rows.some((r) => r.body);
+  // Emails written in the file without a subject get this one.
+  const [subject, setSubject] = useState("");
+  const bare = preview.rows.filter((r) => ticked.has(r.row) && r.body && !r.subject).length;
+  const ready = ticked.size > 0 && (!bare || !!subject.trim());
 
   async function run() {
-    if (busy || !ticked.size) return;
+    if (busy || !ready) return;
     setBusy(true);
     setError("");
     try {
-      setResult(await window.growmos.leads.importCommit(preview.token, [...ticked]));
+      setResult(await window.growmos.leads.importCommit(preview.token, [...ticked], subject.trim() || undefined));
+      pingWaiting();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -79,6 +90,7 @@ export function ImportDialog({ preview, onClose }: { preview: LeadImportPreview;
             {result ? (
               <>
                 <span role="status">{`${result.added} added${result.skipped.length ? `, ${result.skipped.length} skipped` : ""}`}</span>
+                {result.emails > 0 && <span>{`${result.emails} ${result.emails === 1 ? "email" : "emails"} in Approvals`}</span>}
                 <div className={c.scroll}>
                   {result.skipped.map((x) => (
                     <div key={x.row} className={s.warn}>{`Row ${x.row}: ${x.reason}`}</div>
@@ -92,6 +104,11 @@ export function ImportDialog({ preview, onClose }: { preview: LeadImportPreview;
                     {w}
                   </span>
                 ))}
+                {bare > 0 && (
+                  <Field label={`Subject (${bare} without one)`} required>
+                    <Input value={subject} maxLength={300} disabled={busy} onChange={(_, d) => setSubject(d.value)} />
+                  </Field>
+                )}
                 <div className={c.scroll}>
                   <table className={c.table}>
                     <thead>
@@ -101,7 +118,8 @@ export function ImportDialog({ preview, onClose }: { preview: LeadImportPreview;
                         </th>
                         <th>Email</th>
                         <th>Name</th>
-                        <th>About them</th>
+                        {emails && <th>First email</th>}
+                        {about && <th>About them</th>}
                         {times && <th>Not before</th>}
                         {froms && <th>From</th>}
                       </tr>
@@ -132,9 +150,19 @@ export function ImportDialog({ preview, onClose }: { preview: LeadImportPreview;
                             {r.name}
                             {r.company && <div className={s.muted}>{r.company}</div>}
                           </td>
-                          <td>
-                            <span className={c.about}>{r.description}</span>
-                          </td>
+                          {emails && (
+                            <td>
+                              {r.body && r.subject && <div className={c.subject}>{r.subject}</div>}
+                              <span className={c.about} title={r.body}>
+                                {r.body}
+                              </span>
+                            </td>
+                          )}
+                          {about && (
+                            <td>
+                              <span className={c.about}>{r.description}</span>
+                            </td>
+                          )}
                           {times && <td>{r.sendAt ? formatWhen(r.sendAt) : ""}</td>}
                           {froms && <td>{r.from}</td>}
                         </tr>
@@ -168,7 +196,7 @@ export function ImportDialog({ preview, onClose }: { preview: LeadImportPreview;
                 <Button disabled={busy} onClick={onClose}>
                   Cancel
                 </Button>
-                <Button appearance="primary" icon={busy ? <Spinner size="tiny" /> : undefined} disabled={!ticked.size || busy} onClick={() => void run()}>
+                <Button appearance="primary" icon={busy ? <Spinner size="tiny" /> : undefined} disabled={!ready || busy} onClick={() => void run()}>
                   {`Import ${ticked.size}`}
                 </Button>
               </>

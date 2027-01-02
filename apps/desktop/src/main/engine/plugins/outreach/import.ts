@@ -7,13 +7,23 @@ import { UserError } from "../../knowledge";
 import type { MailAccounts } from "./accounts";
 import { tx } from "../../db";
 import { checkYear, cleanEmail, EMAIL_PATTERN, isBlocked, LIMITS, parseWhen, text, type OutreachContext } from "./common";
+import type { Drafts } from "./drafts";
 import type { Leads } from "./leads";
 import { boundedXlsx } from "./xlsx";
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 2_000;
-const COLUMNS = ["to", "name", "company", "description", "send_time", "from"];
-const REQUIRED = ["to", "description"];
+const COLUMNS = ["to", "name", "company", "description", "send_time", "from", "subject", "body"];
+/** Other names people give the columns with their own first email ("First mail" reads as first_mail). */
+const ALSO: Record<string, string> = Object.fromEntries([
+  ...["email_subject", "mail_subject", "subject_line"].map((n) => [n, "subject"]),
+  ...["email_body", "mail_body", "first_email", "first_mail", "email_text", "mail_text", "message"].map((n) => [n, "body"]),
+]);
+const columnOf = (header: unknown) => {
+  const name = String(header ?? "").trim().toLowerCase();
+  const plain = name.replace(/[\s_-]+/g, "_");
+  return ALSO[plain] ?? (COLUMNS.includes(plain) ? plain : name);
+};
 
 /** CSV text to rows. Quoted values may hold the separator, quotes ("") and line breaks. */
 export function parseCsv(input: string): string[][] {
@@ -96,12 +106,15 @@ export class LeadImport {
     private ctx: OutreachContext,
     private accounts: MailAccounts,
     private leads: Leads,
+    private drafts: Drafts,
   ) {}
 
   async preview(file: string): Promise<LeadImportPreview> {
     const raw = await readRows(file);
-    const headers = (raw[0] ?? []).map((c) => String(c ?? "").trim().toLowerCase());
-    const missing = REQUIRED.filter((c) => !headers.includes(c));
+    const headers = (raw[0] ?? []).map(columnOf);
+    // With the email already written, nobody has to describe the person for the AI.
+    const required = headers.includes("body") ? ["to"] : ["to", "description"];
+    const missing = required.filter((c) => !headers.includes(c));
     if (missing.length) throw new UserError(`The first row is missing the column ${missing.map((m) => `"${m}"`).join(" and ")}.`);
     const data = raw
       .slice(1)
@@ -123,6 +136,8 @@ export class LeadImport {
         description: str("description", LIMITS.description),
         sendAt: null,
         from: cleanEmail(String(cell("from") ?? "")),
+        subject: str("subject", LIMITS.subject).replace(/\s+/g, " "),
+        body: str("body", LIMITS.body),
         problem: null,
         duplicate: null,
       };
@@ -134,7 +149,9 @@ export class LeadImport {
       if (!EMAIL_PATTERN.test(email)) out.problem = "Not a valid email address";
       else if (isBlocked(this.ctx.db, email)) out.problem = "On your do-not-contact list";
       else if (seen.has(email)) out.problem = "Listed twice in the file";
-      else if (!out.description) out.problem = "The description is empty";
+      else if (!out.description && !out.body) out.problem = "The description is empty";
+      // Never cut off silently: it would go out like that.
+      else if (String(cell("body") ?? "").trim().length > LIMITS.body) out.problem = `The email is too long (at most ${LIMITS.body.toLocaleString("en-US")} characters)`;
       else if (out.from && !this.accounts.byEmail(out.from)) out.problem = `${out.from} isn't a connected account`;
       else if (!out.problem && this.leads.lastStatus(email)) out.duplicate = "Already a lead";
       seen.add(email);
@@ -149,33 +166,48 @@ export class LeadImport {
       token,
       fileName: basename(file),
       rows,
-      warnings: extra.length ? [`These columns are not used: ${extra.join(", ")}`] : [],
+      warnings: [
+        ...(extra.length ? [`These columns are not used: ${extra.join(", ")}`] : []),
+        ...(rows.some((r) => r.subject && !r.body) ? ["A subject without an email text is not used"] : []),
+      ],
     };
   }
 
-  /** Adds the ticked rows together: an unexpected error adds none, and the preview can be used again. */
-  commit(token: string, picked: number[]): LeadImportResult {
+  /**
+   * Adds the ticked rows together: an unexpected error adds none, and the preview can be used again. A row with its own
+   * email gets that text, unchanged, as the draft to approve. `subject` is for those that have none.
+   */
+  commit(token: string, picked: number[], subject?: string): LeadImportResult {
     const rows = this.previews.get(token);
     if (!rows) throw new UserError("Choose the file again.");
     const wanted = new Set(picked);
-    const result: LeadImportResult = { added: 0, skipped: [] };
+    const ticked = rows.filter((r) => wanted.has(r.row));
+    const shared = text(subject, LIMITS.subject).replace(/\s+/g, " ");
+    if (!shared && ticked.some((r) => !r.problem && r.body && !r.subject)) throw new UserError("Enter a subject for the emails without one.");
+    const result: LeadImportResult = { added: 0, emails: 0, skipped: [] };
     const added: string[] = [];
     tx(this.ctx.db, () => {
-      for (const r of rows.filter((r) => wanted.has(r.row))) {
+      for (const r of ticked) {
         try {
           if (r.problem) throw new UserError(r.problem);
-          added.push(
-            this.leads.insert({
+          const title = r.subject || shared;
+          // The lead and its email, or neither.
+          const id = tx(this.ctx.db, () => {
+            const leadId = this.leads.insert({
               email: r.email,
               name: r.name,
               company: r.company,
-              description: r.description,
+              description: r.description || title,
               sendAt: r.sendAt ?? undefined,
               accountId: r.from ? this.accounts.byEmail(r.from)?.id : undefined,
               again: r.duplicate !== null,
               createdBy: "import",
-            }),
-          );
+            });
+            if (r.body) this.drafts.insert({ leadId, kind: "first", subject: title, body: r.body });
+            return leadId;
+          });
+          added.push(id);
+          if (r.body) result.emails++;
         } catch (err) {
           if (!(err instanceof UserError)) throw err;
           result.skipped.push({ row: r.row, reason: err.message });

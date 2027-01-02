@@ -395,7 +395,7 @@ describe("one part fails", () => {
     await send();
     await meetings().tick();
     expect([box.sent.length, writes().length]).toEqual([0, 1]);
-    expect(tasks.waitingCount()).toMatchObject({ meetings: 1, drafts: 0, total: 1 });
+    expect(tasks.waitingCount()).toMatchObject({ plugins: { outreach: 1 }, total: 1 });
     await Promise.all([meetings().retry(c.id, "calendar"), meetings().retry(c.id, "calendar")]);
     expect(writes()).toEqual(["create", "create"]);
     expect(cals.events).toHaveLength(1);
@@ -426,7 +426,7 @@ describe("one part fails", () => {
       await send();
       expect(change(c.id).parts[part]).toMatchObject({ state: "failed", error: "The server said no." });
       expect(change(c.id).parts[part === "lead" ? "owner" : "lead"].state).toBe("done");
-      expect(tasks.waitingCount()).toMatchObject({ drafts: 1, meetings: 0, total: 1 });
+      expect(tasks.waitingCount()).toMatchObject({ plugins: { outreach: 1 }, total: 1 });
       await retry(c.id, part);
       await expect(retry(c.id, part)).rejects.toThrow("nothing to retry");
       await expectOneEach();
@@ -444,7 +444,7 @@ describe("one part fails", () => {
     await send();
     expect(changes).toBeGreaterThan(before);
     expect(change(c.id).parts.lead.state).toBe("unknown");
-    expect(tasks.waitingCount()).toMatchObject({ drafts: 1, meetings: 0 });
+    expect(tasks.waitingCount()).toMatchObject({ plugins: { outreach: 1 } });
     await expect(retry(c.id, "lead")).rejects.toThrow("Check the mailbox");
     await meetings().checkUnknown(c.id, "lead");
     expect(change(c.id).parts.lead.state).toBe("done");
@@ -856,6 +856,7 @@ describe("a reply that asks for a meeting", () => {
     await ready(mode === "calendar" ? "calendar" : "ask");
     if (mode === "link") meetings().setSettings({ mode: "link", bookingLink: "https://cal.example/sam" });
     const l = addLead();
+    outreach.writer.writeFirst([l.id]);
     await outreach.writer.tick();
     const first = outreach.drafts.list({ leadId: l.id })[0];
     outreach.drafts.approve(first.id, first.revision, first.accountId);
@@ -1082,7 +1083,7 @@ describe("emails in the waiting count", () => {
       await send();
       expect(outreach.drafts.get(draft.id)!.status).toBe(end);
       expect(changes).toBeGreaterThan(before);
-      expect(tasks.waitingCount()).toMatchObject({ drafts: 1, total: 1 });
+      expect(tasks.waitingCount()).toMatchObject({ plugins: { outreach: 1 }, total: 1 });
       const now = outreach.drafts.get(draft.id)!;
       if (end === "failed") outreach.drafts.skip(draft.id, now.revision);
       else await outreach.sender.settleUnknown(draft.id, "sent", now.revision);
