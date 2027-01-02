@@ -86,11 +86,10 @@ try {
     await page.getByRole("cell", { name: "v3" }).waitFor();
   });
 
-  await step("create an agent table", async () => {
-    await page.getByRole("button", { name: "New table" }).click();
-    await page.getByLabel("Name").fill("Video script");
-    await page.getByRole("radio", { name: "Agent" }).check();
-    await page.getByRole("button", { name: "Create" }).click();
+  await step("create a knowledge base", async () => {
+    await page.getByRole("button", { name: "New knowledge base" }).click();
+    await page.getByLabel("Name", { exact: true }).fill("Video script");
+    await page.getByRole("button", { name: "Create empty" }).click();
     await page.getByRole("heading", { name: "video_script" }).waitFor();
   });
 

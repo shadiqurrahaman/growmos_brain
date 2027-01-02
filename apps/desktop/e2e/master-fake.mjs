@@ -79,7 +79,7 @@ try {
     assert.equal(plan.tasks[0].agentId, writer.id);
     assert.equal(plan.tasks[1].agentId, null);
     assert.equal(plan.tasks[1].suggestedAgent.name, "Reel Planner");
-    assert.deepEqual(await g(() => window.growmos.tasks.waitingCount()), { plans: 1, reviews: 0, suggestions: 0, drafts: 0, actions: 0, meetings: 0, total: 1 });
+    assert.deepEqual(await g(() => window.growmos.tasks.waitingCount()), { plans: 1, reviews: 0, suggestions: 0, actions: 0, plugins: {}, total: 1 });
     assert.equal((await g(() => window.growmos.tasks.list({ status: ["working", "queued"] }))).length, 0);
   });
 

@@ -33,10 +33,9 @@ const shot = (name) => page.screenshot({ path: join(shots, `${name}.png`) });
 const nav = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name }).click();
 
 try {
-  await step("agents page is empty with template tiles", async () => {
-    await nav("Agents");
+  await step("My agents starts empty", async () => {
+    await nav("My agents");
     await page.getByText("No agents yet").waitFor();
-    await page.getByRole("button", { name: /Content writer/ }).waitFor();
     await shot("20-agents-empty");
   });
 
@@ -52,19 +51,23 @@ try {
     await shot("21-settings-ai");
   });
 
-  await step("create an agent from a template", async () => {
-    await nav("Agents");
-    await page.getByRole("button", { name: /Content writer/ }).click();
+  await step("an agent from a template becomes its plugin's agent and opens there", async () => {
+    await nav("My agents");
+    await page.getByRole("button", { name: "New agent" }).click();
+    await page.locator("[role=dialog] button", { hasText: "Content writer" }).click();
     await page.getByLabel("Name", { exact: true }).waitFor();
     await shot("22-new-agent-form");
     await page.getByRole("button", { name: "Create" }).click();
     await page.getByRole("heading", { name: "Content writer" }).waitFor();
     await page.getByRole("tab", { name: "Chat" }).waitFor();
     await page.getByRole("dialog").waitFor({ state: "detached" });
+    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Content writer" }).waitFor();
+    await nav("My agents");
+    await page.getByText("No agents yet").waitFor();
   });
 
-  await step("describe the job drafts an agent", async () => {
-    await nav("Agents");
+  await step("describe the job drafts an agent of my own", async () => {
+    await nav("My agents");
     await page.getByRole("button", { name: "New agent" }).click();
     // CSS locators inside a freshly opened dialog: role queries can miss it while Fluent updates aria-hidden.
     await page.locator("[role=dialog] button", { hasText: "Describe the job" }).click();
@@ -76,12 +79,13 @@ try {
     await draft.waitFor();
     await draft.click();
     await page.locator("[role=dialog] textarea").nth(1).waitFor();
-    await page.locator("[role=dialog] button", { hasText: /^Cancel$/ }).click();
+    await page.locator("[role=dialog] input").first().fill("Newsletter");
+    await page.locator("[role=dialog] button", { hasText: /^Create$/ }).click();
     await page.locator("[role=dialog]").waitFor({ state: "detached" });
+    await page.getByRole("heading", { name: "Newsletter" }).waitFor();
   });
 
   await step("chat streams an answer", async () => {
-    await page.getByRole("button", { name: /Content writer/ }).first().click();
     await page.getByLabel("Message", { exact: true }).fill("Write **bold** about coffee");
     await page.getByLabel("Message", { exact: true }).press("Enter");
     await page.getByRole("button", { name: "Stop" }).waitFor({ timeout: 5000 }).catch(() => {});
@@ -105,8 +109,8 @@ try {
     await nav("Approvals");
     await page.getByRole("region", { name: "Suggested change" }).waitFor();
     await shot("26-approvals");
-    await nav("Agents");
-    await page.getByRole("button", { name: /Content writer/ }).first().click();
+    await nav("My agents");
+    await page.getByRole("main").getByRole("button", { name: /Newsletter/ }).click();
     await page.getByRole("button", { name: "Approve" }).click();
     await page.getByText("Saved as version 2").first().waitFor();
   });
@@ -130,12 +134,12 @@ try {
     await shot("28-history");
   });
 
-  await step("agents list and home show the agent", async () => {
-    await nav("Agents");
-    await page.getByRole("button", { name: /Content writer/ }).first().waitFor();
+  await step("agents list shows the agent, home the plugin", async () => {
+    await nav("My agents");
+    await page.getByRole("main").getByRole("button", { name: /Newsletter/ }).waitFor();
     await shot("29-agents-list");
     await nav("Home");
-    await page.getByRole("button", { name: /^Agents 1$/ }).waitFor();
+    await page.getByRole("button", { name: "Plugins 1" }).waitFor();
     await shot("30-home");
   });
   console.log("\nAll steps passed. Screenshots:", shots);

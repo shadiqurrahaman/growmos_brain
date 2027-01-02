@@ -106,10 +106,13 @@ try {
     leadId = (await g(() => window.growmos.leads.list())).leads[0].id;
   });
 
-  await step("the first email is written and waits for approval", async () => {
+  await step("nothing is written by itself; Write email writes the first one, which waits for approval", async () => {
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal((await g((id) => window.growmos.outreach.drafts({ leadId: id }), leadId)).length, 0);
+    assert.equal(await g((id) => window.growmos.outreach.writeFirst([id]), leadId), 1);
     draft = await draftOf(leadId, "first", "pending");
     assert.match(draft.body, /Sam$/);
-    assert.equal((await g(() => window.growmos.tasks.waitingCount())).drafts, 1);
+    assert.equal((await g(() => window.growmos.tasks.waitingCount())).plugins.outreach, 1);
   });
 
   await step("edit, approve for later, move to now, fake send", async () => {
@@ -223,18 +226,20 @@ try {
     const settings = await g((id) => window.growmos.meetings.setSettings({ mode: "calendar", calendarAccountId: id }), account.id);
     assert.deepEqual([settings.mode, settings.calendarProblem], ["calendar", null]);
     meetLead = (await g(() => window.growmos.leads.add({ email: "meet@example.test", name: "Mia", description: "Wants to talk" }))).id;
+    await g((id) => window.growmos.outreach.writeFirst([id]), meetLead);
     const hello = await draftOf(meetLead, "first", "pending");
     await g((d) => window.growmos.outreach.approve([{ id: d.id, revision: d.revision, accountId: d.accountId }]), hello);
     await waitDraft(hello.id, "sent");
   });
 
   await step("they ask for a time: proposal, one approval, event and two emails", async () => {
+    const waiting = (await g(() => window.growmos.tasks.waitingCount())).plugins.outreach; // the email to later@
     writeFileSync(mailFile, JSON.stringify([{ id: "m1", from: "meet@example.test", body: `Can we have a call ${first.text}?` }]));
     await g(() => window.growmos.outreach.checkNow());
     const change = await proposal();
     assert.deepEqual([change.kind, change.start, change.leadId], ["book", first.at, meetLead]);
     assert.match(change.body, /\[Meeting link\]/);
-    assert.equal((await g(() => window.growmos.tasks.waitingCount())).meetings, 1);
+    assert.equal((await g(() => window.growmos.tasks.waitingCount())).plugins.outreach, waiting + 1);
     assert.equal((await meetingMails(meetLead)).length, 0);
     await g((c) => window.growmos.meetings.approve(c.id, c.revision), change);
     const done = await bothSent(change.id);
@@ -243,7 +248,7 @@ try {
     assert.deepEqual(mails.map((d) => d.toOwner).sort(), [false, true]);
     assert.ok(mails.every((d) => d.body.includes(done.link) && !d.body.includes("[Meeting link]")));
     assert.equal((await g((id) => window.growmos.leads.get(id), meetLead)).status, "meeting_booked");
-    assert.equal((await g(() => window.growmos.tasks.waitingCount())).meetings, 0);
+    assert.equal((await g(() => window.growmos.tasks.waitingCount())).plugins.outreach, waiting);
   });
 
   await step("they ask to move: the same event moves, two more emails", async () => {

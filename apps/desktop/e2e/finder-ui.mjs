@@ -57,7 +57,13 @@ const until = async (check, message) => {
   }
 };
 const main = page.getByRole("main");
-const nav = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+const menu = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) });
+/** A page of the base, or the Leads tab of the Outreach page. */
+const nav = async (name) => {
+  if (name !== "Leads") return menu(name).click();
+  await menu("Outreach").click();
+  await main.getByRole("tab", { name, exact: true }).click();
+};
 const leadsPage = async () => {
   await nav("Home");
   await nav("Leads");

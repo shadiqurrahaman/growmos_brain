@@ -93,32 +93,29 @@ try {
       return { second, events: events.length, agents: await window.growmos.agents.list() };
     });
     assert.equal(out.second.state, "enabled");
-    assert.equal(out.second.setupPending, 3);
+    assert.equal(out.second.setupPending, 0);
     assert.equal(out.events, 1);
     assert.deepEqual(out.agents.map((a) => a.name), ["Outreach"]);
     agent = out.agents[0];
   });
 
-  await step("setup answers are saved and reach the agent's chat and task runs", async () => {
-    await g(() => window.growmos.plugins.answer("outreach", "audience", "Bakery owners in Dhaka"));
-    const p = await g(() => window.growmos.plugins.skip("outreach", "goal"));
-    assert.deepEqual(p.setup.map((q) => q.status), ["answered", "skipped", "pending"]);
-    const entry = await g((id) => window.growmos.kb.getEntry(id), p.setup[0].entryId);
-    assert.equal(entry.title, "Who I want to reach");
-    const reply = await ask(agent.defaultChatId, "Hello there");
-    assert.match(reply.content, /I know the setup: Who I want to reach\./);
+  await step("knowledge is chosen per plugin; its agent works in chat and on tasks", async () => {
+    const table = await g(() => window.growmos.kb.createTable({ name: "clients", kind: "shared" }));
+    const p = await g((name) => window.growmos.plugins.setKnowledge("outreach", [name]), table.name);
+    assert.deepEqual(p.setup, []);
+    assert.deepEqual([...p.knowledge].sort(), [table.name, agent.slug].sort());
+    assert.deepEqual((await g((id) => window.growmos.agents.get(id), agent.id)).card.knowledgeTables.sort(), [table.name, agent.slug].sort());
+    assert.equal((await ask(agent.defaultChatId, "Hello there")).status, "ok");
     const planned = await ask(master.chatId, "Please make a plan for a first message");
     const plan = await g((id) => window.growmos.plans.approve(id), planned.planId);
     taskId = plan.tasks[0].id;
     await waitTask(taskId, "review");
-    const task = await g((id) => window.growmos.tasks.get(id), taskId);
-    assert.match(task.results[0].content, /I know the setup: Who I want to reach\./);
   });
 
   await step("disable archives the agent and keeps chats and knowledge; send back is a plain message", async () => {
     const p = await g(() => window.growmos.plugins.disable("outreach"));
     assert.equal(p.state, "disabled");
-    assert.equal(p.setup[0].answer, "Bakery owners in Dhaka");
+    assert.ok(p.knowledge.includes("clients"));
     assert.equal((await g(() => window.growmos.agents.list())).length, 0);
     assert.equal((await g((id) => window.growmos.chats.messages(id), agent.defaultChatId)).length, 2);
     assert.equal(

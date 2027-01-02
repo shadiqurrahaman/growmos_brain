@@ -234,6 +234,14 @@ export function App() {
       }),
     [],
   );
+  /** An agent made from a template becomes its plugin's agent, which has no place under My agents. */
+  async function showNew(id: string) {
+    setNewAgent(null);
+    const owner = (await window.growmos.plugins.list()).find((p) => p.agents.some((a) => a.id === id));
+    if (owner) return openPlugin(owner.id, "chat");
+    setAgentId(id);
+    setPage("agents");
+  }
   const [query, setQuery] = useState("");
   const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
@@ -428,11 +436,7 @@ export function App() {
         initial={newAgent?.initial ?? null}
         toasterId={toasterId}
         onClose={() => setNewAgent(null)}
-        onCreated={(a) => {
-          setNewAgent(null);
-          setAgentId(a.id);
-          setPage("agents");
-        }}
+        onCreated={(a) => void showNew(a.id)}
       />
       </ErrorBoundary>
       {interview !== undefined && (

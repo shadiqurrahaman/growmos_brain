@@ -49,11 +49,11 @@ try {
   await page.waitForFunction(() => Boolean(window.growmos));
 
   await step("home: empty master chat, status tiles", async () => {
-    await page.evaluate(() => window.growmos.agents.create({ name: "Post Writer", template: "content-writer" }));
-    await nav("Agents");
+    await page.evaluate(() => window.growmos.agents.create({ name: "Post Writer", card: { job: "Writes posts" } }));
+    await nav("My agents");
     await nav("Home");
     await page.getByText("What should the team do?").waitFor();
-    await page.getByRole("button", { name: "Agents 1" }).waitFor();
+    await page.getByRole("button", { name: "Plugins 0" }).waitFor();
     await page.getByRole("button", { name: "Waiting for you 0" }).waitFor();
     await page.getByPlaceholder("Ask your team…").waitFor();
     await shot("40-home-empty");

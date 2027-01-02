@@ -55,7 +55,7 @@ Tick each box as you go. If something looks different from what's written here, 
 
 ## Part D: Create an agent from a template
 
-14. Click **Agents**, then **New agent**. (The first time, you can also click a tile on the page.)
+14. Click **My agents** in the left menu (under **Plugins**), then **New agent**.
     - [ ] A window **New agent** shows tiles: **Content writer**, **Video script**, **Outreach** and **Describe the job**.
 15. Click **Content writer**.
     - [ ] The **Name** is **Content writer**.
@@ -63,9 +63,9 @@ Tick each box as you go. If something looks different from what's written here, 
     - [ ] Under **Knowledge**, **content_writer** is ticked and greyed out. **profile** and **tones** are ticked too.
 16. Click **Create**.
     - [ ] A message says **Agent created**.
-    - [ ] The agent page opens. At the top: the name, a chip **Content writer**, a chip with the model, and **v1**.
-    - [ ] Three tabs: **Chat**, **Role card**, **History**.
-17. Click **Role card**, read it, then click **Chat**.
+    - [ ] An agent from a template is a plugin, so the **Content writer** page opens. **Content writer** is now in the left menu, under **Plugins**.
+    - [ ] Three tabs: **Chat**, **Knowledge**, **Settings**.
+17. Click **Settings**, then **Agent**, read it, then click **Chat**.
     - [ ] The **Never** list says the agent won't publish or send anything.
 
 ## Part E: Chat with the agent
@@ -79,7 +79,7 @@ Tick each box as you go. If something looks different from what's written here, 
     - [ ] Small chips show under the answer: **profile** and **tones**. Hover over one to see the entry title.
 20. Click the **profile** chip.
     - [ ] The Knowledge page opens on **profile**.
-21. Go back: click **Agents**, then **Content writer**.
+21. Go back: click **Content writer** in the left menu.
     - [ ] Your chat is still there.
 22. Click the **copy icon** under the answer.
     - [ ] A message says **Copied**. Paste it somewhere to check (Notepad).
@@ -100,46 +100,46 @@ Tick each box as you go. If something looks different from what's written here, 
     - [ ] It shows what would change (usually **Instructions** or **Never**), before and after.
 29. Click **Approve**.
     - [ ] A message says **Saved as version 2**.
-    - [ ] The chip at the top changes from **v1** to **v2**. The card goes away.
+    - [ ] The card goes away.
 30. Click **New chat**, send the same message as step 25.
     - [ ] The answer now follows your feedback (for example, it starts with a question).
 31. Give feedback again on this answer, for example `Make it shorter.` Click **Suggest fix**, but do **not** approve. Click **Approvals** in the left menu.
     - [ ] You see **Content writer** with the pending card, already open.
 32. Click **Reject**.
     - [ ] A message says **Suggestion rejected**.
-    - [ ] The page says **Nothing waiting**.
-    - [ ] The version is still **v2**.
+    - [ ] The page says **All clear**.
 
 ## Part G: Edit the role card and go back to an old version
 
-33. Open **Agents**, **Content writer**, then **Role card**.
+33. Click **Content writer** in the left menu, then **Settings**, then **Agent**.
 34. Under **Never**, type `Use hashtags` and click **Add**.
     - [ ] It appears as a small tag. You can remove a tag with its **x**.
 35. Click **Save**.
-    - [ ] A message says **Saved as version 3**. The chip says **v3**.
-36. Click **History**.
+    - [ ] A message says **Saved as version 3**.
+36. Click **History** (under **Agent**).
     - [ ] A list of versions with a **Reason** and **When**. **v3** is marked **Current**. The others have **Restore**.
 37. Click **Restore** on **v1**.
     - [ ] A message says **Version 1 restored**.
     - [ ] A new **v4** is at the top, **Current**. Nothing is lost.
-38. Click **Role card**.
+38. Click **Agent**.
     - [ ] The original text is back, and `Use hashtags` is gone.
 
 ## Part H: Describe the job
 
-39. Click **Agents**, then **New agent**, then **Describe the job**.
+39. Click **My agents**, then **New agent**, then **Describe the job**.
 40. Type: `Writes my weekly newsletter and keeps it friendly`. Click **Draft**.
     - [ ] A spinner shows for a few seconds.
     - [ ] The form opens with a name and a filled-in role card.
 41. Read it, change anything you like, then click **Create**.
     - [ ] A message says **Agent created**.
-    - [ ] On **Agents** you now see two agents. The new one has no template chip.
+    - [ ] Its page opens, with the tabs **Chat**, **Role card** and **History**.
+    - [ ] On **My agents** you now see this agent. **Content writer** is not there: it has its own place in the left menu.
 
 ## Part I: Home
 
 42. Click **Home**.
-    - [ ] The box **Agents** shows **2**.
-    - [ ] Click the **Setup …** button at the top right (if it is there): **Add AI key** and **Create your first agent** have green ticks. Press **Esc**.
+    - [ ] The box **Plugins** shows **1**, or more if you enabled other plugins.
+    - [ ] Click the **Setup …** button at the top right (if it is there): **Add AI key** and **Add your first plugin** have green ticks. Press **Esc**.
     - [ ] **Waiting for you** shows **0**.
 
 ## Part J: Safety checks
@@ -150,7 +150,7 @@ Tick each box as you go. If something looks different from what's written here, 
     - [ ] The table is still there.
 45. Click **Settings**. In your provider's row click **Remove**, then confirm.
     - [ ] A message says **Key removed**. The chip says **No key**.
-46. Open **Agents**, **Content writer**, **Chat**. Send `Hello`.
+46. Click **Content writer** in the left menu, then **Chat**. Send `Hello`.
     - [ ] A message asks you to add your key, naming the provider, for example: **Add your Google Gemini key in Settings.**
 47. Go to **Settings**, paste your key in your provider's row, click **Save key**, then **Test**.
     - [ ] The chip says **Connected** again.

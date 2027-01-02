@@ -91,7 +91,7 @@ try {
     assert.match(m.content, /lead_search_results/);
   });
 
-  await step("add two; each first email waits for approval", async () => {
+  await step("add two; nothing is written until Write email, then both wait for approval", async () => {
     const result = await g(
       ([id, ids]) => window.growmos.finder.add(id, ids),
       [searchId, found.candidates.map((c) => c.id)],
@@ -99,6 +99,10 @@ try {
     assert.equal(result.added, 2);
     assert.equal(result.skipped.length, 1);
     assert.equal((await g(() => window.growmos.leads.list())).total, 2);
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal((await g(() => window.growmos.outreach.drafts({}))).length, 0);
+    const ids = (await g(() => window.growmos.leads.list())).leads.map((l) => l.id);
+    assert.equal(await g((list) => window.growmos.outreach.writeFirst(list), ids), 2);
     const drafts = await until("two drafts", async () => {
       const list = await g(() => window.growmos.outreach.drafts({}));
       return list.length === 2 && list;

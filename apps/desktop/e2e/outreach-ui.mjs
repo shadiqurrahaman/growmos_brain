@@ -87,7 +87,15 @@ const until = async (check, message) => {
   }
 };
 const main = page.getByRole("main");
-const nav = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+const menu = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) });
+/** A page of the base, or a tab of the Outreach page; "Settings/Mailboxes" opens that part of its settings. */
+const nav = async (name) => {
+  const [tab, part] = name.split("/");
+  if (!["Dashboard", "Leads", "Templates", "Chat", "Settings"].includes(tab)) return menu(name).click();
+  await menu("Outreach").click();
+  await main.getByRole("tab", { name: tab, exact: true }).click();
+  if (part) await main.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: part, exact: true }).click();
+};
 const dialog = (name) => page.getByRole("dialog", { name });
 const email = (to) => page.getByRole("region", { name: `Email to ${to}`, exact: true });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -95,6 +103,11 @@ const leads = async () => (await g(() => window.growmos.leads.list({ perPage: 10
 const lead = async (address) => (await leads()).find((l) => l.email === address);
 const drafts = (filter) => g((f) => window.growmos.outreach.drafts(f), filter);
 const draftTo = (to, status) => until(async () => (await drafts()).find((d) => d.to === to && (!status || d.status === status)), `${status ?? "open"} email to ${to}`);
+/** First emails are only written when asked for. */
+const writeTo = async (...addresses) => {
+  const ids = (await leads()).filter((l) => addresses.includes(l.email)).map((l) => l.id);
+  assert.equal(await g((list) => window.growmos.outreach.writeFirst(list), ids), addresses.length);
+};
 const isSent = (address) => until(async () => (await lead(address))?.status === "sent", `${address} sent`);
 const sql = (run) => {
   const db = new DatabaseSync(join(tmp, "data", "growmos.db"));
@@ -121,14 +134,10 @@ let okLook;
 
 try {
   await step("enable Outreach and connect a mailbox from the setup", async () => {
-    assert.equal(await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Leads" }).count(), 0);
-    await nav("Plugins");
+    assert.equal(await menu("Outreach").count(), 0);
+    await nav("Add plugin");
     await main.getByRole("button", { name: "Enable Outreach" }).click();
     const setup = dialog("Outreach setup");
-    for (const n of [1, 2, 3]) {
-      await setup.getByText(`${n} / 3`).waitFor();
-      await button(setup, "Skip").click();
-    }
     await button(setup, "Connect mailbox").click();
     const connect = dialog("Connect mailbox");
     assert.equal(await connect.getByRole("button", { name: /Outlook/ }).isDisabled(), true);
@@ -153,27 +162,30 @@ try {
     agent = (await g(() => window.growmos.agents.list())).find((a) => a.name === "Outreach");
   });
 
-  await step("leads: empty, add one, the email is written", async () => {
+  await step("leads: empty; a new email is saved and waits", async () => {
     await nav("Leads");
     await main.getByText("No leads yet").waitFor();
     await shot("82-leads-empty");
-    await button(main, "Add lead").click();
-    const add = dialog("Add lead");
-    await add.getByLabel("Email").fill("ann@example.test");
-    await add.getByLabel("Name").fill("Ann Baker");
-    await add.getByLabel("Company").fill("Ann's Cakes");
-    await add.getByLabel("About them").fill("Runs a cake shop, wants more orders");
-    await button(add, "Add").click();
-    await add.waitFor({ state: "detached" });
+    await button(main, "New email").click();
+    const mail = dialog("New email");
+    assert.equal(await button(mail, "Save draft").isDisabled(), true);
+    await mail.getByLabel("To", { exact: true }).fill("ann@example.test");
+    await mail.getByLabel("Subject", { exact: true }).fill("Hello");
+    await mail.getByLabel("Email text").fill("Hi Ann,\n\nA first text.\n\nSam");
+    await shot("82b-new-email");
+    await button(mail, "Save draft").click();
+    await mail.waitFor({ state: "detached" });
     await draftTo("ann@example.test", "pending");
     await main.getByRole("row", { name: "Open lead ann@example.test" }).getByText("Email waiting").waitFor();
-    // The same address again only with "Add anyway".
-    await button(main, "Add lead").click();
-    await add.getByLabel("Email").fill("ann@example.test");
-    await add.getByLabel("About them").fill("Again");
-    await button(add, "Add").click();
-    await button(add, "Add anyway").waitFor();
-    await button(add, "Cancel").click();
+    // The same address again only with "Write anyway".
+    await button(main, "New email").click();
+    await mail.getByLabel("To", { exact: true }).fill("ann@example.test");
+    await mail.getByLabel("Subject", { exact: true }).fill("Again");
+    await mail.getByLabel("Email text").fill("Again");
+    await button(mail, "Save draft").click();
+    await button(mail, "Write anyway").waitFor();
+    await button(mail, "Discard").click();
+    await mail.waitFor({ state: "detached" });
   });
 
   await step("approvals: edit, a change from outside keeps the typed text, save and approve, sent", async () => {
@@ -247,15 +259,28 @@ try {
     await button(imp, "Import 2").click();
     await imp.getByText("2 added").waitFor();
     await button(imp, "Done").click();
+    await main.getByRole("row", { name: "Open lead cara@example.test" }).getByText("No email yet").waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal((await drafts()).filter((d) => d.kind === "first" && d.status === "pending").length, 0, "nothing is written by itself");
+  });
+
+  await step("Write email: the AI writes to the two ticked leads", async () => {
+    for (const a of ["bo", "cara"]) await main.getByRole("checkbox", { name: `Select ${a}@example.test` }).check();
+    await button(main, "Write email").click();
+    const write = dialog("Write email to 2 leads");
+    await write.getByRole("button", { name: "AI writes all", pressed: true }).waitFor();
+    await shot("87b-write-email");
+    await button(write, "Write 2 emails").click();
+    await write.waitFor({ state: "detached" });
     await draftTo("bo@example.test", "pending");
     await draftTo("cara@example.test", "pending");
-    await main.getByRole("row", { name: "Open lead cara@example.test" }).waitFor();
     await shot("88-leads");
   });
 
   await step("bulk: one of three fails and stays with its reason", async () => {
     writeFileSync(join(files, "gone.txt"), "x");
     await g(() => window.growmos.leads.add({ email: "dee@example.test", name: "Dee", description: "Florist", attachments: ["gone.txt"] }));
+    await writeTo("dee@example.test");
     await draftTo("dee@example.test", "pending");
     rmSync(join(files, "gone.txt"));
     await nav("Approvals");
@@ -312,8 +337,7 @@ try {
   });
 
   await step("chat: a card with a time that is not a date, fixed and approved", async () => {
-    await nav("Agents");
-    await main.getByText("Outreach", { exact: true }).first().click();
+    await nav("Chat");
     const box = page.getByLabel("Message", { exact: true });
     await box.fill("Please add lead eve@example.test");
     await box.press("Enter");
@@ -341,13 +365,12 @@ try {
     await card.waitFor({ state: "detached" });
     assert.ok((await lead("eve@example.test")).sendAt.startsWith("2099-05-0"));
     // The done card stays in the chat.
-    await nav("Agents");
-    await main.getByText("Outreach", { exact: true }).first().click();
+    await nav("Chat");
     await card.getByText("Added 1 lead.").waitFor();
   });
 
-  await step("tools on the role card", async () => {
-    await main.getByRole("tab", { name: "Role card" }).click();
+  await step("tools in the agent settings", async () => {
+    await nav("Settings/Agent");
     const tools = main.getByRole("region", { name: "Tools" });
     const stop = tools.getByRole("switch", { name: "Stop leads" });
     await stop.click();
@@ -368,7 +391,7 @@ try {
     await main.getByRole("row", { name: "Open lead dee@example.test" }).getByText("Stopped").waitFor();
     await button(main, "Stopped").click();
     await until(async () => (await main.getByRole("row", { name: /^Open lead/ }).count()) === 1, "filtered to the stopped one");
-    await nav("Settings");
+    await nav("Settings/Do not contact");
     const card = main.getByRole("region", { name: "Email", exact: true });
     await card.getByText("dee@example.test").waitFor();
     await card.getByLabel("Email to block").fill("no@example.test");
@@ -380,9 +403,11 @@ try {
     await button(page.getByRole("alertdialog"), "Allow").click();
     await card.getByText("Added by you").waitFor({ state: "detached" });
     await card.getByRole("searchbox", { name: "Search do not contact" }).fill("");
+    await nav("Settings/Follow-ups");
     await card.getByLabel("Second (days)").fill("4");
     await card.getByLabel("Second (days)").press("Enter");
     await until(async () => (await g(() => window.growmos.outreach.settings())).secondWaitDays === 4, "wait saved");
+    await nav("Settings/Mailboxes");
     await button(card, "More: me@acme.test").click();
     await page.getByRole("menuitem", { name: "Daily limit" }).click();
     await dialog("Daily limit").getByRole("spinbutton").fill("120");
@@ -397,6 +422,7 @@ try {
 
   const addLead = async (address, extra = {}) => {
     await g((x) => window.growmos.leads.add(x), { email: address, name: address.split("@")[0], description: "Florist", ...extra });
+    await writeTo(address);
     const d = await draftTo(address, "pending");
     // Same text everywhere: cards of the same height take each other's place exactly.
     await g((x) => window.growmos.outreach.updateDraft({ id: x.id, revision: x.revision, subject: "Same", body: "Same text" }), d);
@@ -406,9 +432,7 @@ try {
   const enabled = (locator) => until(() => locator.isEnabled(), "enabled");
   const proposal = () => main.getByRole("region", { name: "Proposal: Add leads" }).last();
   const propose = async (address) => {
-    await nav("Agents");
-    await main.getByText("Outreach", { exact: true }).first().click();
-    await main.getByRole("tab", { name: "Chat" }).click();
+    await nav("Chat");
     const box = page.getByLabel("Message", { exact: true });
     await box.fill(`Please add lead ${address}`);
     await box.press("Enter");
@@ -545,7 +569,7 @@ try {
     await proposal().getByText("Partly done").waitFor();
     await proposal().getByText("Skipped:", { exact: false }).waitFor();
     await proposal().getByText("nope: Not a valid email address").waitFor();
-    assert.notEqual(await look("Added 1 lead. Skipped"), okLook);
+    assert.notEqual(await look("Skipped: jo@example.test"), okLook);
     await proposal().scrollIntoViewIfNeeded();
     await shot("100-partly-done");
     await enabled(button(proposal(), "Dismiss"));
@@ -569,7 +593,7 @@ try {
   });
 
   await step("a double click approves once and never the card that moved up", async () => {
-    // Only the three made above are waiting, plus Jo's and Kim's: clear them for a known list.
+    // Clear what the steps above left waiting, for a known list.
     for (const d of await drafts()) if (d.status === "pending") await g((x) => window.growmos.outreach.skip(x.id, x.revision), d);
     for (const a of ["lea@example.test", "max@example.test", "ned@example.test"]) await addLead(a);
     await reopen("Approvals");
@@ -770,7 +794,7 @@ try {
     await button(imp, "Import 1").click();
     await until(() => button(imp, "Done").evaluate((el) => el === document.activeElement), "focus on Done");
     await button(imp, "Done").click();
-    await nav("Settings");
+    await nav("Settings/Mailboxes");
     await button(main, "Connect mailbox").click();
     await dialog("Connect mailbox").getByRole("button", { name: "Gmail" }).click();
     await button(dialog("Connect Gmail"), "Providers").click();
@@ -796,6 +820,7 @@ try {
 
   await step("900x600: leads, approvals, drawer, import, settings, connect", async () => {
     await g(() => window.growmos.leads.add({ email: "fay.with.a.rather.long.address@example-company.test", name: "Fay Longname-Worthington", description: "Photographer" }));
+    await writeTo("fay.with.a.rather.long.address@example-company.test");
     await draftTo("fay.with.a.rather.long.address@example-company.test", "pending");
     await size(900, 600);
     const noSideScroll = async () =>
@@ -822,7 +847,7 @@ try {
     await dialog("Import leads").waitFor();
     await shot("98-small-import");
     await button(dialog("Import leads"), "Cancel").click();
-    await nav("Settings");
+    await nav("Settings/Mailboxes");
     await button(main, "Connect mailbox").click();
     await dialog("Connect mailbox").getByRole("button", { name: /Other/ }).click();
     assert.equal(

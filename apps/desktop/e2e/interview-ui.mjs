@@ -168,8 +168,8 @@ try {
   });
 
   await step("agent chat shows the strip too", async () => {
-    await page.evaluate(() => window.growmos.agents.create({ name: "Post Writer", template: "content-writer" }));
-    await nav("Agents");
+    await page.evaluate(() => window.growmos.agents.create({ name: "Post Writer", card: { job: "Writes posts" } }));
+    await nav("My agents");
     await page.getByText("Post Writer").first().click();
     await page.getByRole("region", { name: "Profile reminder" }).waitFor();
     await shot("63-agent-strip");

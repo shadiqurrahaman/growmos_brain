@@ -19,7 +19,7 @@ const launch = async () => {
       ...process.env,
       GROWMOS_FAKE_AI: "1",
       // Slow enough that a task is still running when Disable is asked.
-      GROWMOS_FAKE_AI_DELAY_MS: "350",
+      GROWMOS_FAKE_AI_DELAY_MS: "800",
       GROWMOS_DATA_DIR: join(tmp, "data"),
       GROWMOS_FILES_DIR: join(tmp, "files"),
       ...(process.argv[3] ? { GROWMOS_MODEL_DIR: resolve(process.argv[3]) } : {}),
@@ -73,7 +73,7 @@ let taskTitle;
 
 try {
   await step("plugins page: three can be enabled, coming soon has no button", async () => {
-    await nav("Plugins");
+    await nav("Add plugin");
     for (const name of ["Content writer", "Video script", "Outreach"]) {
       await tile(name).getByText("Available").waitFor();
       await tile(name).getByRole("button", { name: `Enable ${name}` }).waitFor();
@@ -83,71 +83,57 @@ try {
     await shot("70-plugins");
   });
 
-  await step("a double click on Enable leaves setup open on question 1", async () => {
+  await step("a double click on Enable opens its page with setup on top", async () => {
     await slowDoubleClick(tile("Outreach").getByRole("button", { name: "Enable Outreach" }));
-    await dialog().getByText("1 / 3").waitFor();
+    await dialog().getByText("Which knowledge should it use?").waitFor();
     assert.equal((await plugin("outreach")).state, "enabled");
+    outreach = (await agents())[0];
   });
 
-  await step("setup keeps typed text (back, click outside); a double click on Skip moves one question", async () => {
-    const box = () => dialog().getByRole("textbox");
-    assert.equal(await dialog().getByRole("button", { name: "Back" }).isDisabled(), true);
-    assert.equal(await dialog().getByRole("button", { name: "Next" }).getAttribute("aria-disabled"), "true");
-    await box().fill("Bakery owners in Dhaka");
-    await shot("71-setup-question");
-    await box().press("Control+Enter");
-    await dialog().getByText("2 / 3").waitFor();
-    await box().fill("Book a call");
-    await dialog().getByRole("button", { name: "Back" }).click();
-    await dialog().getByText("1 / 3").waitFor();
-    assert.equal(await box().inputValue(), "Bakery owners in Dhaka");
-    await dialog().getByRole("button", { name: "Next" }).click();
-    await dialog().getByText("2 / 3").waitFor();
-    assert.equal(await box().inputValue(), "Book a call");
+  await step("setup: a click outside keeps the ticks; a new knowledge base is ticked; Save stores them", async () => {
+    const box = (name) => dialog().getByRole("checkbox", { name });
+    for (const name of ["profile", "tones", "offers"]) assert.equal(await box(name).isChecked(), true, name);
+    await dialog().getByRole("button", { name: "Connect mailbox" }).waitFor();
+    await box("offers").uncheck();
     await page.mouse.click(20, 500);
     await page.waitForTimeout(400);
-    assert.equal(await box().inputValue(), "Book a call");
-    await slowDoubleClick(dialog().getByRole("button", { name: "Skip" }));
-    await dialog().getByText("3 / 3").waitFor();
-    await dialog().getByRole("button", { name: "Finish later" }).click();
+    assert.equal(await box("offers").isChecked(), false);
+    await shot("71-setup-knowledge");
+    await dialog().getByRole("button", { name: "New knowledge base" }).click();
+    const maker = dialog("New knowledge base");
+    await maker.getByLabel("Name", { exact: true }).fill("Clients");
+    await maker.getByRole("button", { name: "Create empty" }).click();
+    await maker.waitFor({ state: "detached" });
+    await box("clients").waitFor();
+    assert.equal(await box("clients").isChecked(), true);
+    await dialog().getByRole("button", { name: "Save" }).click();
     await dialog().waitFor({ state: "detached" });
-    await tile("Outreach").getByRole("button", { name: "Setup 2/3" }).waitFor();
-    // Skipping threw the typed text away; the focus is on the tile's Open button.
-    assert.deepEqual((await plugin("outreach")).setup.map((q) => q.status), ["answered", "skipped", "pending"]);
-    await page.waitForTimeout(200);
-    assert.equal(await focused(tile("Outreach").getByRole("button", { name: "Open Outreach" })), true);
-    outreach = (await agents())[0];
-    await shot("72-tile-setup");
+    assert.deepEqual([...(await plugin("outreach")).knowledge].sort(), ["clients", outreach.slug, "profile", "tones"].sort());
+    await page.getByRole("heading", { name: "Outreach", exact: true }).waitFor();
+    await shot("72-plugin-page");
   });
 
-  await step("finishing by keyboard reaches the answers; Esc closes", async () => {
-    await tile("Outreach").getByRole("button", { name: "Setup 2/3" }).click();
-    await dialog().getByText("3 / 3").waitFor();
-    await dialog().getByRole("textbox").fill("Rahim, Founder");
-    await dialog().getByRole("textbox").press("Control+Enter");
-    await dialog().getByRole("list", { name: "Answers" }).waitFor();
-    assert.equal(await tile("Outreach").getByRole("button", { name: /^Setup/ }).count(), 0);
-    await page.waitForTimeout(200);
+  await step("Esc in setup changes nothing", async () => {
+    const before = (await plugin("outreach")).knowledge;
+    await nav("Add plugin");
+    await menu("Outreach", "Setup");
+    await dialog().getByRole("checkbox", { name: "tones" }).uncheck();
     await page.keyboard.press("Escape");
     await dialog().waitFor({ state: "detached" });
+    assert.deepEqual((await plugin("outreach")).knowledge, before);
   });
 
-  await step("Finish later saves typed text; answers can be edited; open agent", async () => {
-    await menu("Outreach", "Setup");
-    await dialog().getByRole("button", { name: "Edit: Who do you want to reach?" }).click();
-    await dialog().getByRole("textbox").fill("Cafe owners in Dhaka");
-    await dialog().getByRole("button", { name: "Finish later" }).click();
-    await dialog().waitFor({ state: "detached" });
-    assert.equal((await plugin("outreach")).setup[0].answer, "Cafe owners in Dhaka");
-    await menu("Outreach", "Setup");
-    await dialog().getByText("Cafe owners in Dhaka").waitFor();
-    await shot("73-setup-answers");
-    await dialog().getByRole("button", { name: "Open agent" }).click();
-    await dialog().waitFor({ state: "detached" });
-    await page.getByRole("heading", { name: "Outreach" }).waitFor();
+  await step("the plugin page has its own chat and knowledge", async () => {
+    await tile("Outreach").getByRole("button", { name: "Open Outreach" }).click();
+    await page.getByRole("tab", { name: "Knowledge" }).click();
+    const tables = page.getByRole("navigation", { name: "Knowledge tables" });
+    await tables.getByRole("button", { name: /^clients/ }).waitFor();
+    assert.equal(await tables.getByRole("button", { name: /^offers/ }).count(), 0);
+    await shot("73-plugin-knowledge");
+    await page.getByRole("tab", { name: "Chat" }).click();
     await ask("Hello there");
     await page.getByRole("button", { name: "Send" }).waitFor({ timeout: T });
-    await page.getByText(/I know the setup/).waitFor({ timeout: T });
+    await page.getByRole("log").getByText("Hello there", { exact: true }).waitFor();
   });
 
   await step("disable asks first and says how many tasks stop", async () => {
@@ -160,7 +146,7 @@ try {
       const plan = await window.growmos.plans.approve((await done).message.planId);
       return plan.tasks[0].title;
     });
-    await nav("Plugins");
+    await nav("Add plugin");
     await menu("Outreach", "Disable");
     const confirm = page.getByRole("alertdialog", { name: "Disable Outreach?" });
     await confirm.getByText("Chats and knowledge are kept. 1 open task will stop.").waitFor();
@@ -174,8 +160,9 @@ try {
     await tile("Outreach").getByText("Disabled").waitFor();
     await tile("Outreach").getByRole("button", { name: "Enable Outreach" }).waitFor();
     assert.equal((await agents()).length, 0);
+    assert.equal(await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Outreach" }).count(), 0);
     await shot("75-disabled");
-    await nav("Agents");
+    await nav("My agents");
     await page.getByText("No agents yet").waitFor();
   });
 
@@ -189,12 +176,12 @@ try {
   });
 
   await step("enable again: no setup dialog, same agent and chat", async () => {
-    await nav("Plugins");
+    await nav("Add plugin");
     await tile("Outreach").getByRole("button", { name: "Enable Outreach" }).click();
-    await tile("Outreach").getByText("Enabled").waitFor();
+    await page.getByRole("heading", { name: "Outreach", exact: true }).waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0);
     assert.deepEqual((await agents()).map((a) => a.id), [outreach.id]);
-    await tile("Outreach").getByRole("button", { name: "Open Outreach" }).click();
+    await page.getByRole("tab", { name: "Chat" }).click();
     await page.getByRole("log").getByText("Hello there", { exact: true }).waitFor();
   });
 
@@ -206,16 +193,15 @@ try {
     await page.getByRole("button", { name: "Send" }).waitFor({ timeout: T });
     await shot("76-chat-card");
     await card().getByRole("button", { name: "Enable Content writer" }).click();
-    await dialog("Content writer setup").getByText("1 / 2").waitFor();
-    await dialog("Content writer setup").getByRole("button", { name: "Finish later" }).click();
+    await dialog("Content writer setup").getByRole("button", { name: "Save" }).click();
     await card().getByText("Enabled").waitFor();
     await card().getByRole("button", { name: "Open agent" }).waitFor();
-    await page.getByRole("button", { name: "Agents 2" }).waitFor();
+    await page.getByRole("button", { name: "Plugins 2" }).waitFor();
     await shot("77-chat-card-enabled");
   });
 
   await step("the card follows the Plugins page", async () => {
-    await nav("Plugins");
+    await nav("Add plugin");
     await menu("Content writer", "Disable");
     await page.getByRole("alertdialog").getByRole("button", { name: "Disable" }).click();
     await tile("Content writer").getByText("Disabled").waitFor();
@@ -224,7 +210,6 @@ try {
     await card().getByRole("button", { name: "Enable Content writer" }).click();
     await card().getByText("Enabled").waitFor();
     await page.waitForTimeout(500);
-    assert.equal((await plugin("content-writer")).setupPending, 2);
     assert.equal(await page.getByRole("dialog").count(), 0);
   });
 
@@ -237,18 +222,21 @@ try {
   });
 
   await step("Archive on the agent page asks the same way and stops its open task", async () => {
-    // Plan a task for an agent, then archive it while that task runs.
+    // Give a planned task to an agent of my own, then archive that agent while the task runs.
     const planned = await page.evaluate(async () => {
+      const own = await window.growmos.agents.create({ name: "Helper", card: { job: "Helps" } });
+      await window.growmos.agents.create({ name: "Planner", card: { job: "Plans" } });
       const master = await window.growmos.master.info();
       const done = new Promise((resolve) => {
         const off = window.growmos.chats.onEvent((e) => e.type === "done" && e.chatId === master.chatId && (off(), resolve(e)));
       });
       await window.growmos.chats.send({ chatId: master.chatId, text: "Please make a plan for a new agent" });
-      const plan = await window.growmos.plans.approve((await done).message.planId);
-      return plan.tasks.find((t) => t.agentId);
+      const draft = await window.growmos.plans.get((await done).message.planId);
+      await window.growmos.plans.update({ id: draft.id, tasks: [{ id: draft.tasks[0].id, agentId: own.id }] });
+      return (await window.growmos.plans.approve(draft.id)).tasks[0];
     });
     const agent = (await agents()).find((a) => a.id === planned.agentId);
-    await nav("Agents");
+    await nav("My agents");
     await page.getByRole("main").getByRole("button", { name: new RegExp(`^.{0,3}${agent.name}`) }).click();
     const openArchive = async () => {
       await page.getByRole("button", { name: "More", exact: true }).click();
@@ -263,15 +251,13 @@ try {
     assert.ok((await agents()).some((a) => a.id === agent.id));
     await openArchive();
     await confirm.getByRole("button", { name: "Archive" }).click();
-    await page.getByRole("heading", { name: "Agents" }).waitFor();
+    await page.getByRole("heading", { name: "My agents" }).waitFor();
     assert.ok(!(await agents()).some((a) => a.id === agent.id));
     const after = await page.evaluate((id) => window.growmos.tasks.get(id), planned.id);
     assert.equal(after.status, "cancelled");
-    await nav("Plugins");
-    await tile(agent.name).getByText("Disabled").waitFor();
 
     // The stopped task can go to another agent.
-    const other = (await agents())[0];
+    const other = (await agents()).find((a) => a.name === "Planner");
     await nav("Tasks");
     await page.getByRole("row", { name: new RegExp(planned.title) }).click();
     await page.getByText("Agent turned off").waitFor();
@@ -283,23 +269,25 @@ try {
     await page.getByRole("button", { name: "Close" }).click();
   });
 
-  await step("Archived list: restore brings back the same agent, chat, plugin and Retry", async () => {
-    // Stop the reassigned task, then archive the other agent too, so no active agent is left.
-    const last = (await agents())[0];
+  await step("Archived list: restore brings back the same agents", async () => {
+    // Archive the other one too, which stops the reassigned task, so no active agent of my own is left.
+    const all = await page.evaluate(() => window.growmos.agents.list({ includeArchived: true }));
+    const helper = all.find((a) => a.name === "Helper");
+    const last = all.find((a) => a.name === "Planner");
     const stopped = await page.evaluate(async (id) => {
       const t = (await window.growmos.tasks.list()).find((x) => x.agentId === id && (x.status === "queued" || x.status === "working"));
       await window.growmos.agents.setStatus(id, "archived");
       return t?.id;
     }, last.id);
     assert.ok(stopped, "the reassigned task was still open");
-    await nav("Agents");
+    await nav("My agents");
     await page.getByText("No agents yet").waitFor();
     const toggle = page.getByRole("button", { name: "Archived (2)" });
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
     assert.equal(await page.getByRole("button", { name: /^Restore / }).count(), 0);
     await toggle.click();
     const list = page.getByRole("list", { name: "Archived agents" });
-    await list.getByRole("button", { name: `Restore ${outreach.name}` }).waitFor();
+    await list.getByRole("button", { name: `Restore ${helper.name}` }).waitFor();
     await shot("79d-archived");
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
     await page.setViewportSize({ width: 900, height: 600 }).catch(() => {});
@@ -309,7 +297,7 @@ try {
     await page.setViewportSize({ width: 1360, height: 860 }).catch(() => {});
 
     // By keyboard: focus goes to the next row, then to the restored agent's card.
-    await list.getByRole("button", { name: `Restore ${outreach.name}` }).press("Enter");
+    await list.getByRole("button", { name: `Restore ${helper.name}` }).press("Enter");
     await page.getByRole("button", { name: "Archived (1)" }).waitFor();
     await page.waitForTimeout(200);
     assert.equal(await focused(list.getByRole("button", { name: `Restore ${last.name}` })), true);
@@ -321,25 +309,26 @@ try {
     // A double click restores one agent only and does not open it.
     await page.evaluate(async (ids) => {
       for (const id of ids) await window.growmos.agents.setStatus(id, "archived");
-    }, [outreach.id, last.id]);
+    }, [helper.id, last.id]);
     await nav("Home");
-    await nav("Agents");
+    await nav("My agents");
     await page.getByRole("button", { name: "Archived (2)" }).click();
-    await slowDoubleClick(list.getByRole("button", { name: `Restore ${outreach.name}` }));
+    await slowDoubleClick(list.getByRole("button", { name: `Restore ${helper.name}` }));
     await page.getByRole("button", { name: "Archived (1)" }).waitFor();
-    assert.deepEqual((await agents()).map((a) => a.id), [outreach.id]);
-    await page.getByRole("heading", { name: "Agents" }).waitFor();
+    assert.deepEqual((await agents()).filter((a) => [helper.id, last.id].includes(a.id)).map((a) => a.id), [helper.id]);
+    await page.getByRole("heading", { name: "My agents" }).waitFor();
     // The list stays open unless the second click landed on its toggle.
     if (!(await list.isVisible())) await page.getByRole("button", { name: "Archived (1)" }).click();
     await list.getByRole("button", { name: `Restore ${last.name}` }).click();
     await page.getByRole("button", { name: /^Archived/ }).waitFor({ state: "detached" });
-    assert.equal((await agents()).length, 2);
+    assert.equal((await agents()).length, 4);
 
     await nav("Home");
-    await page.getByRole("button", { name: "Agents 2" }).waitFor();
-    await nav("Plugins");
+    await page.getByRole("button", { name: "Plugins 2" }).waitFor();
+    await nav("Add plugin");
     await tile("Outreach").getByText("Enabled").waitFor();
     await tile("Outreach").getByRole("button", { name: "Open Outreach" }).click();
+    await page.getByRole("tab", { name: "Chat" }).click();
     await page.getByRole("log").getByText("Hello there", { exact: true }).waitFor();
     await nav("Tasks");
     await page.getByRole("row", { name: new RegExp(taskTitle) }).first().click();
@@ -353,12 +342,12 @@ try {
     await page.setViewportSize({ width: 900, height: 600 }).catch(() => {});
     const noSideScroll = async () =>
       assert.equal(await page.evaluate(() => document.querySelector("main").scrollWidth > document.querySelector("main").clientWidth), false);
-    await nav("Plugins");
+    await nav("Add plugin");
     await tile("WhatsApp").waitFor();
     await noSideScroll();
     await shot("78a-small-plugins");
-    await tile("Content writer").getByRole("button", { name: "Setup 0/2" }).click();
-    await dialog("Content writer setup").getByRole("button", { name: "Next" }).waitFor();
+    await menu("Content writer", "Setup");
+    await dialog("Content writer setup").getByRole("button", { name: "Save" }).waitFor();
     await shot("78b-small-setup");
     // Keyboard only: Escape closes.
     await page.keyboard.press("Escape");

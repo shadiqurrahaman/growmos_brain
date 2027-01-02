@@ -62,7 +62,14 @@ const until = async (check, message) => {
   }
 };
 const main = page.getByRole("main");
-const nav = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+const menu = (name) => page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp(`^${name}`) });
+/** A page of the base, or in the Outreach page: Leads, and "Settings" = its Meetings settings. */
+const nav = async (name) => {
+  if (name !== "Leads" && name !== "Settings") return menu(name).click();
+  await menu("Outreach").click();
+  await main.getByRole("tab", { name, exact: true }).click();
+  if (name === "Settings") await main.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Meetings" }).click();
+};
 const reopen = async (name) => {
   await nav("Home");
   await nav(name);
@@ -122,6 +129,7 @@ const allDone = (address) => until(async () => (await parts(address)).every((s) 
 /** A lead whose first email went out. */
 const newLead = async (address, name) => {
   const id = (await g((x) => window.growmos.leads.add(x), { email: address, name, description: "Florist" })).id;
+  await g((l) => window.growmos.outreach.writeFirst([l]), id);
   const d = await until(async () => (await g((l) => window.growmos.outreach.drafts({ leadId: l }), id)).find((x) => x.status === "pending"), `email to ${address}`);
   await g((x) => window.growmos.outreach.approve([{ id: x.id, revision: x.revision, accountId: x.accountId }]), d);
   await until(async () => (await g((l) => window.growmos.leads.get(l), id)).status === "sent", `${address} contacted`);
